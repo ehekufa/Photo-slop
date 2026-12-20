@@ -33,7 +33,40 @@ object ThemeShare {
         theme: ThemeSpec,
         settings: AppSettings,
         wallpapers: Map<WallpaperScreen, File>
-    ): Boolean = runCatching {
+    ): Boolean {
+        val bytes = runCatching { jsonFor(theme, settings, wallpapers).toString().toByteArray() }
+            .getOrNull() ?: return false
+        if (bytes.isEmpty()) return false
+        val written = runCatching {
+            val opened = try {
+                resolver.openOutputStream(uri, "wt") ?: resolver.openOutputStream(uri)
+            } catch (_: Throwable) {
+                resolver.openOutputStream(uri)
+            }
+            val stream = opened ?: return false
+            stream.use { output ->
+                output.write(bytes)
+                output.flush()
+            }
+            true
+        }.getOrDefault(false)
+        if (!written) return false
+        // Some providers report success but leave an empty document behind.
+        val size = runCatching {
+            resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        }.getOrDefault(-1L)
+        return size != 0L
+    }
+
+    fun documentSize(resolver: ContentResolver, uri: Uri): Long = runCatching {
+        resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+    }.getOrDefault(-1L)
+
+    private fun jsonFor(
+        theme: ThemeSpec,
+        settings: AppSettings,
+        wallpapers: Map<WallpaperScreen, File>
+    ): JSONObject {
         val colors = JSONObject().apply {
             put("bg", theme.bg.toLongArgb())
             put("surface", theme.surface.toLongArgb())
@@ -52,7 +85,7 @@ object ThemeShare {
                 )
             }
         }
-        val json = JSONObject().apply {
+        return JSONObject().apply {
             put("app", "photoslop")
             put("version", 1)
             put("nameRu", theme.nameRu)
@@ -64,15 +97,12 @@ object ThemeShare {
             put("pattern", settings.wallpaperPattern.name)
             put("wallpapers", images)
         }
-        resolver.openOutputStream(uri)?.use { stream ->
-            stream.write(json.toString().toByteArray())
-        } ?: return false
-        true
-    }.getOrDefault(false)
+    }
 
     fun read(resolver: ContentResolver, uri: Uri): Payload? = runCatching {
         val text = resolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
             ?: return null
+        if (text.isBlank()) return null
         val json = JSONObject(text)
         val colors = json.optJSONObject("colors") ?: return null
         val theme = ThemeSpec(

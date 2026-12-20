@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.photoslop.app.AppState
 import com.photoslop.app.data.ThemeShare
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.photoslop.app.R
 import com.photoslop.app.model.BackgroundPattern
 import com.photoslop.app.model.Lang
@@ -71,23 +75,25 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
         }
         wallpaperTarget = null
     }
+    val scope = rememberCoroutineScope()
     val themeExport = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
+            val resolver = context.contentResolver
+            val theme = app.theme
+            val settings = app.settings
             val wallpapers = WallpaperScreen.entries.associateWith { app.wallpaperStore.file(it) }
-            val ok = ThemeShare.write(
-                context.contentResolver,
-                uri,
-                app.theme,
-                app.settings,
-                wallpapers
-            )
-            Toast.makeText(
-                context,
-                if (ok) strings.themeExported else strings.themeShareFailed,
-                Toast.LENGTH_SHORT
-            ).show()
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    ThemeShare.write(resolver, uri, theme, settings, wallpapers)
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) strings.themeExported else strings.themeExportFailed,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -95,22 +101,30 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val payload = ThemeShare.read(context.contentResolver, uri)
-            if (payload == null) {
-                Toast.makeText(context, strings.themeShareFailed, Toast.LENGTH_SHORT).show()
-            } else {
-                app.saveTheme(payload.theme)
-                app.updateSettings(
-                    app.settings.copy(
-                        wallpaperDim = payload.dim,
-                        wallpaperBlur = payload.blur,
-                        wallpaperPattern = payload.pattern
-                    )
-                )
-                payload.wallpapers.forEach { (screen, bytes) ->
-                    app.setWallpaperBytes(screen, bytes)
+            val resolver = context.contentResolver
+            scope.launch {
+                val size = withContext(Dispatchers.IO) { ThemeShare.documentSize(resolver, uri) }
+                if (size == 0L) {
+                    Toast.makeText(context, strings.themeFileEmpty, Toast.LENGTH_SHORT).show()
+                    return@launch
                 }
-                Toast.makeText(context, strings.themeImported, Toast.LENGTH_SHORT).show()
+                val payload = withContext(Dispatchers.IO) { ThemeShare.read(resolver, uri) }
+                if (payload == null) {
+                    Toast.makeText(context, strings.themeShareFailed, Toast.LENGTH_SHORT).show()
+                } else {
+                    app.saveTheme(payload.theme)
+                    app.updateSettings(
+                        app.settings.copy(
+                            wallpaperDim = payload.dim,
+                            wallpaperBlur = payload.blur,
+                            wallpaperPattern = payload.pattern
+                        )
+                    )
+                    payload.wallpapers.forEach { (screen, bytes) ->
+                        app.setWallpaperBytes(screen, bytes)
+                    }
+                    Toast.makeText(context, strings.themeImported, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
