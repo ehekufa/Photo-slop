@@ -219,8 +219,6 @@ interface Strings {
     val themeImported: String
     val themeShareFailed: String
 
-    fun blendName(blend: LayerBlend): String
-
     fun toolName(tool: ToolType): String = when (tool) {
         ToolType.PEN -> toolPen
         ToolType.PENCIL -> toolPencil
