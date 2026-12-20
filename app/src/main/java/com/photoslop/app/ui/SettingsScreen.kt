@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.photoslop.app.AppState
+import com.photoslop.app.data.ThemeShare
 import com.photoslop.app.R
 import com.photoslop.app.model.BackgroundPattern
 import com.photoslop.app.model.Lang
@@ -70,6 +71,50 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
         }
         wallpaperTarget = null
     }
+    val themeExport = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val wallpapers = WallpaperScreen.entries.associateWith { app.wallpaperStore.file(it) }
+            val ok = ThemeShare.write(
+                context.contentResolver,
+                uri,
+                app.theme,
+                app.settings,
+                wallpapers
+            )
+            Toast.makeText(
+                context,
+                if (ok) strings.themeExported else strings.themeShareFailed,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val themeImport = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val payload = ThemeShare.read(context.contentResolver, uri)
+            if (payload == null) {
+                Toast.makeText(context, strings.themeShareFailed, Toast.LENGTH_SHORT).show()
+            } else {
+                app.saveTheme(payload.theme)
+                app.updateSettings(
+                    app.settings.copy(
+                        wallpaperDim = payload.dim,
+                        wallpaperBlur = payload.blur,
+                        wallpaperPattern = payload.pattern
+                    )
+                )
+                payload.wallpapers.forEach { (screen, bytes) ->
+                    app.setWallpaperBytes(screen, bytes)
+                }
+                Toast.makeText(context, strings.themeImported, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val wallpaperFiles = remember(app.wallpaperVersion) {
         WallpaperScreen.entries.associateWith { app.wallpaperStore.has(it) }
     }
@@ -199,6 +244,25 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(strings.createTheme, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = { themeExport.launch("photoslop-theme.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.shareTheme, color = theme.accent)
+                    }
+                    TextButton(
+                        onClick = {
+                            themeImport.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.importTheme, color = theme.accent)
+                    }
                 }
             }
 

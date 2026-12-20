@@ -1,5 +1,8 @@
 package com.photoslop.app.ui
 
+import android.graphics.Paint as AndroidPaint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,12 +30,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerType
@@ -50,7 +56,9 @@ import androidx.compose.ui.unit.sp
 import com.photoslop.app.AppState
 import com.photoslop.app.R
 import com.photoslop.app.model.BrushPreset
+import com.photoslop.app.data.BitmapTools
 import com.photoslop.app.model.GuideType
+import com.photoslop.app.model.LayerBlend
 import com.photoslop.app.model.WallpaperScreen
 import com.photoslop.app.model.ProjectMeta
 import com.photoslop.app.model.ToolType
@@ -76,7 +84,8 @@ private val EditorTools = listOf(
     ToolType.SPRAY,
     ToolType.GLOW,
     ToolType.FILL,
-    ToolType.STICKER
+    ToolType.STICKER,
+    ToolType.EYEDROPPER
 )
 
 @Composable
@@ -104,6 +113,7 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
     var showStudio by remember { mutableStateOf(false) }
     var showStabilizer by remember { mutableStateOf(false) }
     var showShapes by remember { mutableStateOf(false) }
+    var showText by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDeleteLayerConfirm by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
@@ -115,6 +125,12 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) editor.importSticker(uri)
+    }
+
+    val layerPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) editor.importLayer(uri)
     }
 
     fun exit() {
@@ -147,6 +163,8 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
             onMenuExpandedChange = { showMenu = it },
             onMenuStabilizer = { showStabilizer = true },
             onMenuShapes = { showShapes = true },
+            onMenuImportLayer = { layerPicker.launch("image/*") },
+            onMenuText = { showText = true },
             onMenuAddLayer = {
                 editor.addLayer()
                 panel = EditorPanel.LAYERS
@@ -180,7 +198,8 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
                 onUploadSticker = { stickerPicker.launch("image/*") },
                 onPickColor = { showColorPicker = true },
                 onDeletePreset = { preset -> app.deleteBrush(preset.id) },
-                onRequestDeleteLayer = { showDeleteLayerConfirm = true }
+                onRequestDeleteLayer = { showDeleteLayerConfirm = true },
+                onImportLayer = { layerPicker.launch("image/*") }
             )
         }
 
@@ -277,6 +296,13 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
         ShapesDialog(editor = editor, onDismiss = { showShapes = false })
     }
 
+    if (showText) {
+        TextLayerDialog(
+            onDismiss = { showText = false },
+            onAdd = { text, size -> editor.addTextLayer(text, size) }
+        )
+    }
+
     if (showDeleteLayerConfirm) {
         val active = editor.activeLayer
         val canDelete = active != null && !active.locked && editor.layers.size > 1
@@ -306,6 +332,8 @@ private fun EditorTopBar(
     onMenuExpandedChange: (Boolean) -> Unit,
     onMenuStabilizer: () -> Unit,
     onMenuShapes: () -> Unit,
+    onMenuImportLayer: () -> Unit,
+    onMenuText: () -> Unit,
     onMenuAddLayer: () -> Unit,
     onMenuResize: () -> Unit,
     onMenuClear: () -> Unit,
@@ -412,6 +440,22 @@ private fun EditorTopBar(
                     onClick = {
                         onMenuExpandedChange(false)
                         onMenuShapes()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.importLayer) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_photo), contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onMenuImportLayer()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.addText) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_plus), contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onMenuText()
                     }
                 )
                 DropdownMenuItem(
@@ -732,7 +776,9 @@ private fun DrawingCanvas(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val tool = editor.tool
-                        val isTapTool = tool == ToolType.FILL || tool == ToolType.STICKER
+                        val isTapTool = tool == ToolType.FILL ||
+                            tool == ToolType.STICKER ||
+                            tool == ToolType.EYEDROPPER
                         var mode = if (isTapTool) GestureMode.TAP else GestureMode.DRAW
                         var moved = false
                         val startPosition = down.position
@@ -855,7 +901,11 @@ private fun DrawingCanvas(
                             }
                             GestureMode.TAP -> if (!moved) {
                                 val point = viewState.value.toImage(startPosition)
-                                editor.beginStroke(point.x, point.y, 0.85f)
+                                if (tool == ToolType.EYEDROPPER) {
+                                    editor.pickColorAt(point.x, point.y)
+                                } else {
+                                    editor.beginStroke(point.x, point.y, 0.85f)
+                                }
                             }
                             GestureMode.PINCH -> Unit
                         }
@@ -1030,31 +1080,43 @@ private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: Th
         drawRect(Color.White, Offset(left, top), Size(width, height))
     }
 
-    withTransform({
-        translate(left, top)
-        scale(view.scale, view.scale, pivot = Offset.Zero)
-    }) {
-        editor.layers.forEach { layer ->
-            if (layer.visible && layer.opacity > 0.001f) {
-                drawImage(
-                    image = layer.bitmap.asImageBitmap(),
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(editor.width, editor.height),
-                    alpha = layer.opacity,
-                    filterQuality = FilterQuality.Medium
-                )
-            }
-        }
+    val dstOffset = IntOffset(left.roundToInt(), top.roundToInt())
+    val dstSize = IntSize(
+        width.roundToInt().coerceAtLeast(1),
+        height.roundToInt().coerceAtLeast(1)
+    )
 
-        editor.previewBitmap?.let { preview ->
+    editor.layers.forEachIndexed { index, layer ->
+        if (!layer.visible || layer.opacity <= 0.001f) return@forEachIndexed
+        if (layer.clipToBelow && index > 0) {
+            drawClippedLayer(
+                content = layer.bitmap,
+                mask = editor.layers[index - 1].bitmap,
+                alpha = layer.opacity,
+                blend = layer.blend,
+                view = view
+            )
+        } else {
             drawImage(
-                image = preview.asImageBitmap(),
-                dstOffset = IntOffset.Zero,
-                dstSize = IntSize(editor.width, editor.height),
-                alpha = editor.previewAlpha,
-                filterQuality = FilterQuality.Low
+                image = layer.bitmap.asImageBitmap(),
+                dstOffset = dstOffset,
+                dstSize = dstSize,
+                alpha = layer.opacity,
+                blendMode = layer.blend.composeBlend(),
+                filterQuality = FilterQuality.Medium
             )
         }
+    }
+
+    editor.previewBitmap?.let { preview ->
+        drawImage(
+            image = preview.asImageBitmap(),
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            alpha = editor.previewAlpha,
+            blendMode = (editor.activeLayer?.blend ?: LayerBlend.NORMAL).composeBlend(),
+            filterQuality = FilterQuality.Low
+        )
     }
 
     drawGuide(editor.guide, view, theme)
@@ -1161,6 +1223,59 @@ private fun DrawScope.drawGuide(guide: GuideGeometry?, view: FitRect, theme: The
         drawCircle(theme.surface, 10.dp.toPx(), knob.position)
         drawCircle(color, 10.dp.toPx(), knob.position, style = Stroke(2.dp.toPx()))
         drawCircle(color, 4.dp.toPx(), knob.position)
+    }
+}
+
+private fun LayerBlend.composeBlend(): androidx.compose.ui.graphics.BlendMode = when (this) {
+    LayerBlend.NORMAL -> androidx.compose.ui.graphics.BlendMode.SrcOver
+    LayerBlend.MULTIPLY -> androidx.compose.ui.graphics.BlendMode.Multiply
+    LayerBlend.SCREEN -> androidx.compose.ui.graphics.BlendMode.Screen
+    LayerBlend.ADD -> androidx.compose.ui.graphics.BlendMode.Plus
+    LayerBlend.OVERLAY -> androidx.compose.ui.graphics.BlendMode.Overlay
+}
+
+/** Renders a clipped layer: its content is masked by the layer right below it. */
+private fun DrawScope.drawClippedLayer(
+    content: android.graphics.Bitmap,
+    mask: android.graphics.Bitmap,
+    alpha: Float,
+    blend: LayerBlend,
+    view: FitRect
+) {
+    val left = view.left.roundToInt()
+    val top = view.top.roundToInt()
+    val right = (view.left + view.width).roundToInt().coerceAtLeast(left + 1)
+    val bottom = (view.top + view.height).roundToInt().coerceAtLeast(top + 1)
+    val destination = android.graphics.Rect(left, top, right, bottom)
+
+    drawIntoCanvas { canvas ->
+        val native = canvas.nativeCanvas
+        val layerPaint = AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG).apply {
+            this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+            BitmapTools.blendMode(blend)?.let { xfermode = PorterDuffXfermode(it) }
+        }
+        val save = native.saveLayer(
+            left.toFloat(),
+            top.toFloat(),
+            right.toFloat(),
+            bottom.toFloat(),
+            layerPaint
+        )
+        native.drawBitmap(
+            content,
+            null,
+            destination,
+            AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG)
+        )
+        native.drawBitmap(
+            mask,
+            null,
+            destination,
+            AndroidPaint().apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            }
+        )
+        native.restoreToCount(save)
     }
 }
 

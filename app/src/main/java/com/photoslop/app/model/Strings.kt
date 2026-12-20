@@ -198,6 +198,28 @@ interface Strings {
     val toolFill: String
     val toolSticker: String
     val toolCustom: String
+    val toolEyedropper: String
+    val blendNormal: String
+    val blendMultiply: String
+    val blendScreen: String
+    val blendAdd: String
+    val blendOverlay: String
+    val clipToBelow: String
+    val alphaLock: String
+    val importLayer: String
+    val colorPicked: String
+    val addText: String
+    val textHint: String
+    val textSize: String
+    val textPlaceholder: String
+    val layerTextName: String
+    val shareTheme: String
+    val importTheme: String
+    val themeExported: String
+    val themeImported: String
+    val themeShareFailed: String
+
+    fun blendName(blend: LayerBlend): String
 
     fun toolName(tool: ToolType): String = when (tool) {
         ToolType.PEN -> toolPen
@@ -208,7 +230,16 @@ interface Strings {
         ToolType.GLOW -> toolGlow
         ToolType.FILL -> toolFill
         ToolType.STICKER -> toolSticker
+        ToolType.EYEDROPPER -> toolEyedropper
         ToolType.CUSTOM -> toolCustom
+    }
+
+    fun blendName(blend: LayerBlend): String = when (blend) {
+        LayerBlend.NORMAL -> blendNormal
+        LayerBlend.MULTIPLY -> blendMultiply
+        LayerBlend.SCREEN -> blendScreen
+        LayerBlend.ADD -> blendAdd
+        LayerBlend.OVERLAY -> blendOverlay
     }
 }
 
@@ -414,6 +445,26 @@ object Ru : Strings {
     override val toolFill = "Заливка"
     override val toolSticker = "Стикер"
     override val toolCustom = "Эффект"
+    override val toolEyedropper = "Пипетка"
+    override val blendNormal = "Обычный"
+    override val blendMultiply = "Умножение"
+    override val blendScreen = "Экран"
+    override val blendAdd = "Добавление"
+    override val blendOverlay = "Перекрытие"
+    override val clipToBelow = "Обрезка по слою ниже"
+    override val alphaLock = "Блокировка альфы"
+    override val importLayer = "Импорт картинки"
+    override val colorPicked = "Цвет взят с холста"
+    override val addText = "Текст"
+    override val textHint = "Надпись появится новым слоем по центру холста"
+    override val textSize = "Размер текста"
+    override val textPlaceholder = "Текст надписи"
+    override val layerTextName = "Текст"
+    override val shareTheme = "Поделиться темой"
+    override val importTheme = "Импорт темы"
+    override val themeExported = "Тема сохранена в файл"
+    override val themeImported = "Тема загружена"
+    override val themeShareFailed = "Не получилось прочитать файл темы"
 }
 
 object En : Strings {
@@ -618,6 +669,26 @@ object En : Strings {
     override val toolFill = "Fill"
     override val toolSticker = "Sticker"
     override val toolCustom = "Effect"
+    override val toolEyedropper = "Eyedropper"
+    override val blendNormal = "Normal"
+    override val blendMultiply = "Multiply"
+    override val blendScreen = "Screen"
+    override val blendAdd = "Add"
+    override val blendOverlay = "Overlay"
+    override val clipToBelow = "Clip to layer below"
+    override val alphaLock = "Lock alpha"
+    override val importLayer = "Import image"
+    override val colorPicked = "Colour picked from canvas"
+    override val addText = "Text"
+    override val textHint = "The caption is added as a new layer in the middle of the canvas"
+    override val textSize = "Text size"
+    override val textPlaceholder = "Caption text"
+    override val layerTextName = "Text"
+    override val shareTheme = "Share theme"
+    override val importTheme = "Import theme"
+    override val themeExported = "Theme saved to a file"
+    override val themeImported = "Theme imported"
+    override val themeShareFailed = "Could not read the theme file"
 }
 
 fun stringsFor(lang: Lang): Strings = when (lang) {

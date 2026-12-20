@@ -8,7 +8,10 @@ import java.util.UUID
 
 enum class Lang { RU, EN }
 
-enum class ToolType { PEN, PENCIL, MARKER, ERASER, SPRAY, GLOW, FILL, STICKER, CUSTOM }
+enum class ToolType { PEN, PENCIL, MARKER, ERASER, SPRAY, GLOW, FILL, STICKER, EYEDROPPER, CUSTOM }
+
+/** How a layer is composited onto the layers below. */
+enum class LayerBlend { NORMAL, MULTIPLY, SCREEN, ADD, OVERLAY }
 
 /** On-canvas guides that constrain a stroke to their outline. */
 enum class GuideType { RULER, CIRCLE, TRIANGLE, SQUARE }
@@ -43,7 +46,10 @@ data class LayerMeta(
     val file: String,
     val visible: Boolean,
     val opacity: Float,
-    val locked: Boolean
+    val locked: Boolean,
+    val blend: LayerBlend = LayerBlend.NORMAL,
+    val clipToBelow: Boolean = false,
+    val alphaLock: Boolean = false
 )
 
 data class ProjectMeta(
@@ -74,10 +80,16 @@ class Layer(
     var bitmap: Bitmap,
     visible: Boolean = true,
     opacity: Float = 1f,
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    blend: LayerBlend = LayerBlend.NORMAL,
+    clipToBelow: Boolean = false,
+    alphaLock: Boolean = false
 ) {
     var visible by mutableStateOf(visible)
     var opacity by mutableStateOf(opacity)
+    var blend by mutableStateOf(blend)
+    var clipToBelow by mutableStateOf(clipToBelow)
+    var alphaLock by mutableStateOf(alphaLock)
 }
 
 fun newId(prefix: String): String = prefix + "-" + UUID.randomUUID().toString().take(8)
@@ -102,6 +114,7 @@ fun defaultBrush(tool: ToolType): BrushParams = when (tool) {
 }
 
 fun toolNameKey(tool: ToolType): String = when (tool) {
+    ToolType.EYEDROPPER -> "eyedropper"
     ToolType.PEN -> "pen"
     ToolType.PENCIL -> "pencil"
     ToolType.MARKER -> "marker"

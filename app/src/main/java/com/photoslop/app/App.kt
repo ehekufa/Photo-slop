@@ -95,6 +95,12 @@ class AppState(context: Context) {
         return saved
     }
 
+    fun setWallpaperBytes(screen: WallpaperScreen, bytes: ByteArray): Boolean {
+        val saved = wallpaperStore.saveBytes(screen, bytes)
+        if (saved) wallpaperVersion++
+        return saved
+    }
+
     fun clearWallpaper(screen: WallpaperScreen) {
         wallpaperStore.clear(screen)
         wallpaperVersion++

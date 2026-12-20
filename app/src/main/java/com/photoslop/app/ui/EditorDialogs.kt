@@ -653,3 +653,49 @@ fun ShapesDialog(editor: EditorState, onDismiss: () -> Unit) {
         )
     }
 }
+
+
+/** Creates a text layer from a caption and a font size. */
+@Composable
+fun TextLayerDialog(onDismiss: () -> Unit, onAdd: (String, Float) -> Unit) {
+    val strings = LocalStrings.current
+    val theme = LocalAppTheme.current
+    var text by remember { mutableStateOf("") }
+    var size by remember { mutableFloatStateOf(120f) }
+
+    AppDialog(
+        title = strings.addText,
+        onDismiss = onDismiss,
+        footer = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+            Button(
+                onClick = {
+                    onAdd(text, size)
+                    onDismiss()
+                },
+                enabled = text.isNotBlank()
+            ) { Text(strings.save) }
+        }
+    ) {
+        Text(
+            strings.textHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = theme.muted
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = { Text(strings.textPlaceholder) },
+            minLines = 3,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        SliderRow(
+            label = strings.textSize,
+            value = size,
+            valueText = "${size.roundToInt()} px",
+            range = 24f..300f
+        ) { size = it }
+    }
+}

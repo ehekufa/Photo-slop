@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -25,6 +27,7 @@ import com.photoslop.app.data.Store
 import com.photoslop.app.model.BrushParams
 import com.photoslop.app.model.BrushPreset
 import com.photoslop.app.model.GuideType
+import com.photoslop.app.model.LayerBlend
 import com.photoslop.app.model.Lang
 import com.photoslop.app.model.Layer
 import com.photoslop.app.model.LayerMeta
@@ -205,7 +208,7 @@ class EditorState(
     // ── Tools & brush ───────────────────────────────────────────
 
     fun selectTool(type: ToolType) {
-        if (type == ToolType.FILL || type == ToolType.STICKER) {
+        if (type == ToolType.FILL || type == ToolType.STICKER || type == ToolType.EYEDROPPER) {
             tool = type
             activePresetId = null
             return
@@ -313,7 +316,9 @@ class EditorState(
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                         alpha = (strokeOpacity * 255f).roundToInt().coerceIn(0, 255)
                     }
-                    Canvas(layer.bitmap).drawBitmap(buffer, 0f, 0f, paint)
+                    val target = if (layer.alphaLock) maskedByAlpha(buffer, layer.bitmap) else buffer
+                    Canvas(layer.bitmap).drawBitmap(target, 0f, 0f, paint)
+                    if (target !== buffer) target.recycle()
                     buffer.eraseColor(android.graphics.Color.TRANSPARENT)
                 }
             }
@@ -347,6 +352,18 @@ class EditorState(
         strokeEngine = null
         strokeTarget = null
         revision++
+    }
+
+    /** Keeps only the pixels that already exist in [mask] (alpha lock). */
+    private fun maskedByAlpha(buffer: Bitmap, mask: Bitmap): Bitmap {
+        val masked = buffer.copy(Bitmap.Config.ARGB_8888, true) ?: return buffer
+        Canvas(masked).drawBitmap(
+            mask,
+            0f,
+            0f,
+            Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+        )
+        return masked
     }
 
     private fun ensureBuffer(): Bitmap {
@@ -489,7 +506,10 @@ class EditorState(
             bitmap = BitmapTools.copyOf(source.bitmap),
             visible = source.visible,
             opacity = source.opacity,
-            locked = false
+            locked = false,
+            blend = source.blend,
+            clipToBelow = source.clipToBelow,
+            alphaLock = source.alphaLock
         )
         val index = (activeIndex + 1).coerceIn(1, layers.size)
         layers.add(index, copy)
@@ -530,6 +550,128 @@ class EditorState(
         layer.opacity = value.coerceIn(0f, 1f)
         revision++
         scheduleSave()
+    }
+
+    fun setLayerBlend(index: Int, blend: LayerBlend) {
+        val layer = layers.getOrNull(index) ?: return
+        layer.blend = blend
+        revision++
+        scheduleSave()
+    }
+
+    fun toggleClipToBelow(index: Int) {
+        val layer = layers.getOrNull(index) ?: return
+        if (index == 0) {
+            notify(stringsFor(store.lang).firstLayerHint)
+            return
+        }
+        layer.clipToBelow = !layer.clipToBelow
+        revision++
+        scheduleSave()
+    }
+
+    fun toggleAlphaLock(index: Int) {
+        val layer = layers.getOrNull(index) ?: return
+        layer.alphaLock = !layer.alphaLock
+        revision++
+        scheduleSave()
+    }
+
+    fun importLayer(uri: Uri) {
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                projectStore.importLayerBitmap(uri, context.contentResolver, width, height)
+            }
+            if (bitmap == null) {
+                notify(stringsFor(store.lang).imagePickFailed)
+                return@launch
+            }
+            val layer = Layer(
+                id = newId("l"),
+                name = stringsFor(store.lang).importLayer,
+                bitmap = bitmap,
+                visible = true,
+                opacity = 1f,
+                locked = false
+            )
+            val index = (activeIndex + 1).coerceIn(1, layers.size)
+            layers.add(index, layer)
+            activeIndex = index
+            clearHistory()
+            revision++
+            scheduleSave()
+        }
+    }
+
+    fun addTextLayer(text: String, textSize: Float) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val bitmap = BitmapTools.blank(width, height, null)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = this@EditorState.color.toArgb()
+            this.textSize = textSize
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val lines = trimmed.split('\n')
+        val widest = lines.maxOf { paint.measureText(it) }.coerceAtLeast(1f)
+        val limit = width * 0.9f
+        if (widest > limit) {
+            paint.textSize = textSize * limit / widest
+        }
+        val metrics = paint.fontMetrics
+        val lineHeight = (metrics.descent - metrics.ascent) * 1.12f
+        var baseline = height / 2f - lineHeight * lines.size / 2f - metrics.ascent
+        lines.forEach { line ->
+            canvas.drawText(line, width / 2f, baseline, paint)
+            baseline += lineHeight
+        }
+        val layer = Layer(
+            id = newId("l"),
+            name = stringsFor(store.lang).layerTextName,
+            bitmap = bitmap,
+            visible = true,
+            opacity = 1f,
+            locked = false
+        )
+        val index = (activeIndex + 1).coerceIn(1, layers.size)
+        layers.add(index, layer)
+        activeIndex = index
+        clearHistory()
+        revision++
+        scheduleSave()
+    }
+
+    /** Colour of the visible stack at an image-space point, or null for emptiness. */
+    fun pickColorAt(x: Float, y: Float): Boolean {
+        val px = x.toInt().coerceIn(0, width - 1)
+        val py = y.toInt().coerceIn(0, height - 1)
+        var alpha = 0f
+        var red = 0f
+        var green = 0f
+        var blue = 0f
+        layers.forEach { layer ->
+            if (!layer.visible || layer.opacity <= 0f) return@forEach
+            val pixel = layer.bitmap.getPixel(px, py)
+            val sourceAlpha = ((pixel ushr 24) and 0xFF) / 255f * layer.opacity
+            if (sourceAlpha <= 0f) return@forEach
+            val sourceRed = ((pixel shr 16) and 0xFF) / 255f
+            val sourceGreen = ((pixel shr 8) and 0xFF) / 255f
+            val sourceBlue = (pixel and 0xFF) / 255f
+            val outAlpha = sourceAlpha + alpha * (1f - sourceAlpha)
+            if (outAlpha <= 0f) return@forEach
+            red = (sourceRed * sourceAlpha + red * alpha * (1f - sourceAlpha)) / outAlpha
+            green = (sourceGreen * sourceAlpha + green * alpha * (1f - sourceAlpha)) / outAlpha
+            blue = (sourceBlue * sourceAlpha + blue * alpha * (1f - sourceAlpha)) / outAlpha
+            alpha = outAlpha
+        }
+        if (alpha < 0.02f) return false
+        val picked = Color(red, green, blue, alpha)
+        changeColor(picked)
+        addRecentColor(picked)
+        notify(stringsFor(store.lang).colorPicked)
+        return true
     }
 
     fun clearActiveLayer() {

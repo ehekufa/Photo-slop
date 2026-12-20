@@ -40,6 +40,17 @@ class WallpaperStore(context: Context) {
         }.getOrDefault(false)
     }
 
+    fun saveBytes(screen: WallpaperScreen, bytes: ByteArray): Boolean {
+        return runCatching {
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+            FileOutputStream(file(screen)).use { output ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)
+            }
+            bitmap.recycle()
+            true
+        }.getOrDefault(false)
+    }
+
     fun clear(screen: WallpaperScreen) {
         val file = file(screen)
         if (file.exists()) file.delete()

@@ -5,10 +5,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.photoslop.app.model.Layer
+import com.photoslop.app.model.LayerBlend
 import com.photoslop.app.model.LayerMeta
 import com.photoslop.app.model.ProjectMeta
 import com.photoslop.app.model.newId
@@ -83,7 +86,19 @@ class ProjectStore(context: Context) {
             val bitmap = runCatching {
                 decodeMutable(file)
             }.getOrNull() ?: BitmapTools.blank(meta.width, meta.height, null)
-            result.add(Layer(lm.id, lm.name, bitmap, lm.visible, lm.opacity, lm.locked))
+            result.add(
+                Layer(
+                    id = lm.id,
+                    name = lm.name,
+                    bitmap = bitmap,
+                    visible = lm.visible,
+                    opacity = lm.opacity,
+                    locked = lm.locked,
+                    blend = lm.blend,
+                    clipToBelow = lm.clipToBelow,
+                    alphaLock = lm.alphaLock
+                )
+            )
         }
         if (result.isEmpty()) {
             result.add(
@@ -119,7 +134,19 @@ class ProjectStore(context: Context) {
             FileOutputStream(File(d, fileName)).use { out ->
                 layer.bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
-            layerMetas.add(LayerMeta(layer.id, layer.name, fileName, layer.visible, layer.opacity, layer.locked))
+            layerMetas.add(
+                LayerMeta(
+                    id = layer.id,
+                    name = layer.name,
+                    file = fileName,
+                    visible = layer.visible,
+                    opacity = layer.opacity,
+                    locked = layer.locked,
+                    blend = layer.blend,
+                    clipToBelow = layer.clipToBelow,
+                    alphaLock = layer.alphaLock
+                )
+            )
         }
         d.listFiles()?.forEach { f ->
             if (f.name.startsWith("layer-") && f.name.endsWith(".png")) {
@@ -168,6 +195,35 @@ class ProjectStore(context: Context) {
         return newMeta
     }
 
+    /** Decodes a picture and fits it into the canvas, keeping transparency around it. */
+    fun importLayerBitmap(
+        uri: Uri,
+        resolver: ContentResolver,
+        width: Int,
+        height: Int
+    ): Bitmap? = runCatching {
+        val raw = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: return null
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val scale = minOf(width.toFloat() / raw.width, height.toFloat() / raw.height)
+        val drawWidth = raw.width * scale
+        val drawHeight = raw.height * scale
+        val destination = RectF(
+            (width - drawWidth) / 2f,
+            (height - drawHeight) / 2f,
+            (width + drawWidth) / 2f,
+            (height + drawHeight) / 2f
+        )
+        Canvas(out).drawBitmap(
+            raw,
+            null,
+            destination,
+            Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        )
+        raw.recycle()
+        out
+    }.getOrNull()
+
     private fun writeMeta(dir: File, meta: ProjectMeta) {
         val layers = JSONArray()
         meta.layers.forEach { lm ->
@@ -179,6 +235,9 @@ class ProjectStore(context: Context) {
                     put("visible", lm.visible)
                     put("opacity", lm.opacity.toDouble())
                     put("locked", lm.locked)
+                    put("blend", lm.blend.name)
+                    put("clipToBelow", lm.clipToBelow)
+                    put("alphaLock", lm.alphaLock)
                 }
             )
         }
@@ -207,7 +266,12 @@ class ProjectStore(context: Context) {
                     file = l.optString("file", "layer-$i.png"),
                     visible = l.optBoolean("visible", true),
                     opacity = l.optDouble("opacity", 1.0).toFloat(),
-                    locked = l.optBoolean("locked", i == 0)
+                    locked = l.optBoolean("locked", i == 0),
+                    blend = runCatching {
+                        LayerBlend.valueOf(l.optString("blend", "NORMAL"))
+                    }.getOrDefault(LayerBlend.NORMAL),
+                    clipToBelow = l.optBoolean("clipToBelow", false),
+                    alphaLock = l.optBoolean("alphaLock", false)
                 )
             )
         }

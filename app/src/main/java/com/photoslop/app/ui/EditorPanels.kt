@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.photoslop.app.R
 import com.photoslop.app.model.BrushPreset
+import com.photoslop.app.model.LayerBlend
 import com.photoslop.app.paint.EditorState
 import java.io.File
 
@@ -77,7 +78,8 @@ fun EditorPanelHost(
     onUploadSticker: () -> Unit,
     onPickColor: () -> Unit,
     onDeletePreset: (BrushPreset) -> Unit,
-    onRequestDeleteLayer: () -> Unit
+    onRequestDeleteLayer: () -> Unit,
+    onImportLayer: () -> Unit
 ) {
     val theme = LocalAppTheme.current
     Surface(
@@ -100,7 +102,8 @@ fun EditorPanelHost(
             )
             EditorPanel.LAYERS -> LayersPanel(
                 editor = editor,
-                onRequestDeleteLayer = onRequestDeleteLayer
+                onRequestDeleteLayer = onRequestDeleteLayer,
+                onImportLayer = onImportLayer
             )
             EditorPanel.NONE -> Unit
         }
@@ -524,112 +527,204 @@ private fun CustomStickerChip(
 }
 
 @Composable
-private fun LayersPanel(editor: EditorState, onRequestDeleteLayer: () -> Unit) {
+private fun LayersPanel(
+    editor: EditorState,
+    onRequestDeleteLayer: () -> Unit,
+    onImportLayer: () -> Unit
+) {
     val strings = LocalStrings.current
     val theme = LocalAppTheme.current
     val active = editor.activeLayer
 
-    Column(
-        Modifier
+    LazyColumn(
+        modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { editor.addLayer() }) {
-                Icon(
-                    painterResource(R.drawable.ic_plus),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+        item(key = "toolbar") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { editor.addLayer() }) {
+                    Icon(
+                        painterResource(R.drawable.ic_plus),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.addLayer, style = MaterialTheme.typography.labelSmall)
+                }
+                IconButton(
+                    onClick = { editor.duplicateLayer() },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_copy),
+                        contentDescription = strings.duplicateLayer,
+                        tint = theme.muted,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onImportLayer,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_photo),
+                        contentDescription = strings.importLayer,
+                        tint = theme.muted,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onRequestDeleteLayer,
+                    enabled = active != null && !active.locked && editor.layers.size > 1,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_trash),
+                        contentDescription = strings.deleteLayer,
+                        tint = if (active != null && !active.locked && editor.layers.size > 1) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            theme.muted.copy(alpha = 0.3f)
+                        },
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${editor.layers.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.muted
                 )
-                Spacer(Modifier.width(4.dp))
-                Text(strings.addLayer, style = MaterialTheme.typography.labelSmall)
             }
-            IconButton(
-                onClick = { editor.duplicateLayer() },
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_copy),
-                    contentDescription = strings.duplicateLayer,
-                    tint = theme.muted,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            IconButton(
-                onClick = onRequestDeleteLayer,
-                enabled = active != null && !active.locked && editor.layers.size > 1,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_trash),
-                    contentDescription = strings.deleteLayer,
-                    tint = if (active != null && !active.locked && editor.layers.size > 1) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        theme.muted.copy(alpha = 0.3f)
-                    },
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Text(
-                "${editor.layers.size}",
-                style = MaterialTheme.typography.labelSmall,
-                color = theme.muted
-            )
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(
-                items = editor.layers.indices.reversed().toList(),
-                key = { index -> editor.layers[index].id }
-            ) { index ->
-                val layer = editor.layers[index]
-                LayerRow(
-                    editor = editor,
-                    index = index,
-                    selected = index == editor.activeIndex,
-                    onSelect = { editor.selectLayer(index) },
-                    onToggle = { editor.toggleVisibility(index) }
-                )
-            }
+        items(
+            items = editor.layers.indices.reversed().toList(),
+            key = { index -> editor.layers[index].id }
+        ) { index ->
+            val layer = editor.layers[index]
+            LayerRow(
+                editor = editor,
+                index = index,
+                selected = index == editor.activeIndex,
+                onSelect = { editor.selectLayer(index) },
+                onToggle = { editor.toggleVisibility(index) }
+            )
         }
 
         if (active != null) {
+            item(key = "opacity") {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            strings.layerOpacity,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = theme.muted
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            percentText(active.opacity),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = theme.muted
+                        )
+                    }
+                    Slider(
+                        value = active.opacity,
+                        onValueChange = { editor.setLayerOpacity(editor.activeIndex, it) },
+                        valueRange = 0f..1f,
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    )
+                }
+            }
+
+            item(key = "blend") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LayerBlend.entries.forEach { blend ->
+                        SelectChip(
+                            label = strings.blendName(blend),
+                            selected = active.blend == blend,
+                            onClick = { editor.setLayerBlend(editor.activeIndex, blend) }
+                        )
+                    }
+                }
+            }
+
+            item(key = "flags") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LayerFlagChip(
+                        label = strings.clipToBelow,
+                        selected = active.clipToBelow,
+                        enabled = editor.activeIndex > 0,
+                        onClick = { editor.toggleClipToBelow(editor.activeIndex) }
+                    )
+                    LayerFlagChip(
+                        label = strings.alphaLock,
+                        selected = active.alphaLock,
+                        onClick = { editor.toggleAlphaLock(editor.activeIndex) }
+                    )
+                }
+            }
+
             if (active.locked) {
-                Text(
-                    strings.firstLayerHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = theme.muted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                item(key = "hint") {
+                    Text(
+                        strings.firstLayerHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = theme.muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    strings.layerOpacity,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = theme.muted
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    percentText(active.opacity),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = theme.muted
-                )
-            }
-            Slider(
-                value = active.opacity,
-                onValueChange = { editor.setLayerOpacity(editor.activeIndex, it) },
-                valueRange = 0f..1f,
-                modifier = Modifier.fillMaxWidth().height(28.dp)
-            )
         }
+    }
+}
+
+@Composable
+private fun LayerFlagChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val theme = LocalAppTheme.current
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(
+                when {
+                    !enabled -> theme.surface.copy(alpha = 0.4f)
+                    selected -> theme.accent.copy(alpha = 0.2f)
+                    else -> theme.surface
+                }
+            )
+            .border(
+                1.dp,
+                if (selected) theme.accent else theme.text.copy(alpha = 0.1f),
+                shape
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) (if (selected) theme.text else theme.muted) else theme.muted.copy(alpha = 0.4f),
+            maxLines = 1
+        )
     }
 }
 
