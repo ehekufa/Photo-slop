@@ -222,6 +222,9 @@ interface Strings {
     val themeShareFailed: String
     val themeExportFailed: String
     val themeFileEmpty: String
+    val exportToFile: String
+    val pasteTheme: String
+    val themeApply: String
 
     fun toolName(tool: ToolType): String = when (tool) {
         ToolType.PEN -> toolPen
@@ -472,6 +475,9 @@ object Ru : Strings {
     override val themeShareFailed = "Не получилось прочитать файл темы"
     override val themeExportFailed = "Не удалось записать файл темы"
     override val themeFileEmpty = "Файл темы пустой — экспорт не сохранился"
+    override val exportToFile = "Экспорт в файл"
+    override val pasteTheme = "Вставить JSON темы"
+    override val themeApply = "Применить"
 }
 
 object En : Strings {
@@ -700,6 +706,9 @@ object En : Strings {
     override val themeShareFailed = "Could not read the theme file"
     override val themeExportFailed = "Could not write the theme file"
     override val themeFileEmpty = "The theme file is empty — export did not save"
+    override val exportToFile = "Export to file"
+    override val pasteTheme = "Paste theme JSON"
+    override val themeApply = "Apply"
 }
 
 fun stringsFor(lang: Lang): Strings = when (lang) {

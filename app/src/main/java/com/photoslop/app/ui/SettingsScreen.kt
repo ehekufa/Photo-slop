@@ -3,6 +3,7 @@ package com.photoslop.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,6 +60,8 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
     val theme = LocalAppTheme.current
 
     var showThemeEditor by remember { mutableStateOf(false) }
+    var showPasteTheme by remember { mutableStateOf(false) }
+    var pasteThemeText by remember { mutableStateOf("") }
     var wallpaperTarget by remember { mutableStateOf<WallpaperScreen?>(null) }
     val context = LocalContext.current
     val wallpaperPicker = rememberLauncherForActivityResult(
@@ -76,6 +79,21 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
         wallpaperTarget = null
     }
     val scope = rememberCoroutineScope()
+
+    fun applyThemePayload(payload: ThemeShare.Payload) {
+        app.saveTheme(payload.theme)
+        app.updateSettings(
+            app.settings.copy(
+                wallpaperDim = payload.dim,
+                wallpaperBlur = payload.blur,
+                wallpaperPattern = payload.pattern
+            )
+        )
+        payload.wallpapers.forEach { (screen, bytes) ->
+            app.setWallpaperBytes(screen, bytes)
+        }
+    }
+
     val themeExport = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -88,9 +106,15 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                 val ok = withContext(Dispatchers.IO) {
                     ThemeShare.write(resolver, uri, theme, settings, wallpapers)
                 }
+                val size = if (ok) {
+                    withContext(Dispatchers.IO) { ThemeShare.documentSize(resolver, uri) }
+                } else {
+                    0L
+                }
                 Toast.makeText(
                     context,
-                    if (ok) strings.themeExported else strings.themeExportFailed,
+                    if (ok) "${strings.themeExported} · ${(size / 1024).coerceAtLeast(1)} KB"
+                    else strings.themeExportFailed,
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -112,17 +136,7 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                 if (payload == null) {
                     Toast.makeText(context, strings.themeShareFailed, Toast.LENGTH_SHORT).show()
                 } else {
-                    app.saveTheme(payload.theme)
-                    app.updateSettings(
-                        app.settings.copy(
-                            wallpaperDim = payload.dim,
-                            wallpaperBlur = payload.blur,
-                            wallpaperPattern = payload.pattern
-                        )
-                    )
-                    payload.wallpapers.forEach { (screen, bytes) ->
-                        app.setWallpaperBytes(screen, bytes)
-                    }
+                    applyThemePayload(payload)
                     Toast.makeText(context, strings.themeImported, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -264,11 +278,38 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TextButton(
-                        onClick = { themeExport.launch("photoslop-theme.json") },
+                        onClick = {
+                            val json = ThemeShare.toJson(
+                                theme = app.theme,
+                                settings = app.settings,
+                                includeWallpapers = false
+                            )
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, strings.shareTheme)
+                                putExtra(Intent.EXTRA_TEXT, json)
+                            }
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(intent, strings.shareTheme)
+                                )
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(strings.shareTheme, color = theme.accent)
                     }
+                    TextButton(
+                        onClick = { themeExport.launch("photoslop-theme.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.exportToFile, color = theme.accent)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     TextButton(
                         onClick = {
                             themeImport.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -276,6 +317,12 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(strings.importTheme, color = theme.accent)
+                    }
+                    TextButton(
+                        onClick = { showPasteTheme = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.pasteTheme, color = theme.accent)
                     }
                 }
             }
@@ -452,6 +499,55 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
             existing = editingTheme,
             onDismiss = { showThemeEditor = false }
         )
+    }
+
+    if (showPasteTheme) {
+        AppDialog(
+            title = strings.pasteTheme,
+            onDismiss = { showPasteTheme = false },
+            footer = {
+                TextButton(onClick = { showPasteTheme = false }) {
+                    Text(strings.cancel, color = theme.muted)
+                }
+                Spacer(Modifier.weight(1f))
+                Button(
+                    onClick = {
+                        val payload = ThemeShare.parse(pasteThemeText)
+                        if (payload == null) {
+                            Toast.makeText(
+                                context,
+                                strings.themeShareFailed,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            applyThemePayload(payload)
+                            Toast.makeText(context, strings.themeImported, Toast.LENGTH_SHORT)
+                                .show()
+                            showPasteTheme = false
+                            pasteThemeText = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.accent,
+                        contentColor = theme.bg
+                    )
+                ) {
+                    Text(strings.themeApply, fontWeight = FontWeight.Bold)
+                }
+            }
+        ) {
+            OutlinedTextField(
+                value = pasteThemeText,
+                onValueChange = { pasteThemeText = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp),
+                placeholder = {
+                    Text("{ \"app\": \"photoslop\", ... }", color = theme.muted)
+                }
+            )
+        }
     }
 
     deleteThemeTarget?.let { spec ->

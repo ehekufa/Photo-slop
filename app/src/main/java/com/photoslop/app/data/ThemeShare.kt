@@ -34,7 +34,7 @@ object ThemeShare {
         settings: AppSettings,
         wallpapers: Map<WallpaperScreen, File>
     ): Boolean {
-        val bytes = runCatching { jsonFor(theme, settings, wallpapers).toString().toByteArray() }
+        val bytes = runCatching { toJson(theme, settings, wallpapers).toByteArray() }
             .getOrNull() ?: return false
         if (bytes.isEmpty()) return false
         val written = runCatching {
@@ -61,6 +61,18 @@ object ThemeShare {
     fun documentSize(resolver: ContentResolver, uri: Uri): Long = runCatching {
         resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
     }.getOrDefault(-1L)
+
+    /** Theme JSON as text. Wallpapers are optional so the result stays shareable. */
+    fun toJson(
+        theme: ThemeSpec,
+        settings: AppSettings,
+        wallpapers: Map<WallpaperScreen, File> = emptyMap(),
+        includeWallpapers: Boolean = true
+    ): String = jsonFor(
+        theme = theme,
+        settings = settings,
+        wallpapers = if (includeWallpapers) wallpapers else emptyMap()
+    ).toString()
 
     private fun jsonFor(
         theme: ThemeSpec,
@@ -99,11 +111,16 @@ object ThemeShare {
         }
     }
 
-    fun read(resolver: ContentResolver, uri: Uri): Payload? = runCatching {
-        val text = resolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
-            ?: return null
-        if (text.isBlank()) return null
-        val json = JSONObject(text)
+    fun read(resolver: ContentResolver, uri: Uri): Payload? {
+        val text = runCatching {
+            resolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+        }.getOrNull() ?: return null
+        return parse(text)
+    }
+
+    fun parse(raw: String): Payload? = runCatching {
+        if (raw.isBlank()) return null
+        val json = JSONObject(raw.trim())
         val colors = json.optJSONObject("colors") ?: return null
         val theme = ThemeSpec(
             id = newId("theme"),
