@@ -104,7 +104,8 @@ class EditorState(
     private val redoStack = ArrayDeque<PixelUndo>()
     private val savedToolParams = mutableMapOf<ToolType, BrushParams>()
 
-    private var drawing = false
+    var isDrawingNow by mutableStateOf(false)
+        private set
     private var strokeBitmap: Bitmap? = null
     private var strokeEngine: BrushStroke? = null
     private var strokeTarget: Canvas? = null
@@ -130,9 +131,10 @@ class EditorState(
     val lang: Lang get() = store.lang
     val smoothing: Float get() = store.settings.smoothing
     val checker: Boolean get() = store.settings.checker
+    val soundEnabled: Boolean get() = store.settings.sounds
 
     val previewBitmap: Bitmap?
-        get() = if (drawing && !strokeIsEraser) strokeBitmap else null
+        get() = if (isDrawingNow && !strokeIsEraser) strokeBitmap else null
     val previewAlpha: Float get() = strokeOpacity
 
     fun consumeToast() {
@@ -195,7 +197,7 @@ class EditorState(
     // ── Drawing ─────────────────────────────────────────────────
 
     fun beginStroke(x: Float, y: Float, pressure: Float) {
-        if (drawing) return
+        if (isDrawingNow) return
         val layer = activeLayer ?: return
         when (tool) {
             ToolType.FILL -> {
@@ -209,7 +211,7 @@ class EditorState(
             else -> Unit
         }
         addRecentColor(color)
-        drawing = true
+        isDrawingNow = true
         pendingLayerId = layer.id
         pendingUndo = BitmapTools.copyOf(layer.bitmap)
         strokeIsEraser = brush.tool == ToolType.ERASER
@@ -232,7 +234,7 @@ class EditorState(
     }
 
     fun moveStroke(x: Float, y: Float, pressure: Float) {
-        if (!drawing) return
+        if (!isDrawingNow) return
         val factor = 1f - smoothing.coerceIn(0f, 0.9f) * 0.85f
         smoothX += (x - smoothX) * factor
         smoothY += (y - smoothY) * factor
@@ -241,8 +243,8 @@ class EditorState(
     }
 
     fun endStroke() {
-        if (!drawing) return
-        drawing = false
+        if (!isDrawingNow) return
+        isDrawingNow = false
         val layer = layers.firstOrNull { it.id == pendingLayerId }
         val snapshot = pendingUndo
         if (layer != null && snapshot != null && !layer.bitmap.isRecycled) {
@@ -266,6 +268,26 @@ class EditorState(
         strokeTarget = null
         revision++
         scheduleSave()
+    }
+
+    /** Aborts the current stroke (e.g. the second finger started a pinch-zoom). */
+    fun cancelStroke() {
+        if (!isDrawingNow) return
+        isDrawingNow = false
+        val layer = layers.firstOrNull { it.id == pendingLayerId }
+        val snapshot = pendingUndo
+        if (layer != null && snapshot != null && !layer.bitmap.isRecycled) {
+            if (strokeIsEraser) restore(layer.bitmap, snapshot)
+            snapshot.recycle()
+        } else {
+            snapshot?.recycle()
+        }
+        strokeBitmap?.eraseColor(android.graphics.Color.TRANSPARENT)
+        pendingUndo = null
+        pendingLayerId = null
+        strokeEngine = null
+        strokeTarget = null
+        revision++
     }
 
     private fun ensureBuffer(): Bitmap {

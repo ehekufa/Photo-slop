@@ -31,7 +31,8 @@ class Store(context: Context) {
             smoothing = prefs.getFloat("smoothing", 0.35f),
             autosave = prefs.getBoolean("autosave", true),
             checker = prefs.getBoolean("checker", true),
-            tips = prefs.getBoolean("tips", true)
+            tips = prefs.getBoolean("tips", true),
+            sounds = prefs.getBoolean("sounds", true)
         )
         set(value) {
             prefs.edit()
@@ -39,6 +40,7 @@ class Store(context: Context) {
                 .putBoolean("autosave", value.autosave)
                 .putBoolean("checker", value.checker)
                 .putBoolean("tips", value.tips)
+                .putBoolean("sounds", value.sounds)
                 .apply()
         }
 

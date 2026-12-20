@@ -120,6 +120,12 @@ interface Strings {
     val checkerHint: String
     val tips: String
     val tipsHint: String
+    val sounds: String
+    val soundsHint: String
+    val zoomIn: String
+    val zoomOut: String
+    val zoomReset: String
+    val zoomHint: String
     val themeCustom: String
     val builtin: String
     val mine: String
@@ -301,6 +307,12 @@ object Ru : Strings {
     override val checkerHint = "Видно, где холст пустой"
     override val tips = "Подсказки в редакторе"
     override val tipsHint = "Короткие плашки при старте"
+    override val sounds = "Звуки инструментов"
+    override val soundsHint = "Шелест ручки, карандаша и маркера"
+    override val zoomIn = "Приблизить"
+    override val zoomOut = "Отдалить"
+    override val zoomReset = "Сбросить масштаб"
+    override val zoomHint = "Два пальца — зум, кнопка с процентами — сброс"
     override val themeCustom = "Своя"
     override val builtin = "Встроенная"
     override val mine = "Моя"
@@ -470,6 +482,12 @@ object En : Strings {
     override val checkerHint = "Shows where the canvas is empty"
     override val tips = "Editor tips"
     override val tipsHint = "Short hints on start"
+    override val sounds = "Tool sounds"
+    override val soundsHint = "Pen, pencil and marker hiss"
+    override val zoomIn = "Zoom in"
+    override val zoomOut = "Zoom out"
+    override val zoomReset = "Reset zoom"
+    override val zoomHint = "Pinch to zoom, tap the percentage to reset"
     override val themeCustom = "Custom"
     override val builtin = "Built-in"
     override val mine = "Mine"

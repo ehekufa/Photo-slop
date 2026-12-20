@@ -222,6 +222,13 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                 ) {
                     app.updateSettings(app.settings.copy(tips = it))
                 }
+                SwitchRow(
+                    title = strings.sounds,
+                    subtitle = strings.soundsHint,
+                    checked = app.settings.sounds
+                ) {
+                    app.updateSettings(app.settings.copy(sounds = it))
+                }
             }
 
             SettingsCard(

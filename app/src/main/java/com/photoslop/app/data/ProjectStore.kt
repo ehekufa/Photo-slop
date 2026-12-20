@@ -81,7 +81,7 @@ class ProjectStore(context: Context) {
         meta.layers.forEach { lm ->
             val file = File(d, lm.file)
             val bitmap = runCatching {
-                BitmapFactory.decodeFile(file.absolutePath)
+                decodeMutable(file)
             }.getOrNull() ?: BitmapTools.blank(meta.width, meta.height, null)
             result.add(Layer(lm.id, lm.name, bitmap, lm.visible, lm.opacity, lm.locked))
         }
@@ -91,6 +91,23 @@ class ProjectStore(context: Context) {
             )
         }
         return result
+    }
+
+    /**
+     * BitmapFactory returns immutable bitmaps, and the paint engine draws directly
+     * into layer bitmaps. Always hand the editor mutable ARGB_8888 pixels.
+     */
+    private fun decodeMutable(file: File): Bitmap? {
+        if (!file.exists()) return null
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
+        }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
+        if (decoded.isMutable && decoded.config == Bitmap.Config.ARGB_8888) return decoded
+        val mutable = decoded.copy(Bitmap.Config.ARGB_8888, true)
+        if (mutable !== null && mutable !== decoded) decoded.recycle()
+        return mutable
     }
 
     @Synchronized

@@ -52,7 +52,8 @@ data class AppSettings(
     val smoothing: Float = 0.35f,
     val autosave: Boolean = true,
     val checker: Boolean = true,
-    val tips: Boolean = true
+    val tips: Boolean = true,
+    val sounds: Boolean = true
 )
 
 class Layer(

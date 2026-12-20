@@ -10,6 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -17,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +32,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -36,7 +42,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +51,10 @@ import com.photoslop.app.model.BrushPreset
 import com.photoslop.app.model.ProjectMeta
 import com.photoslop.app.model.ToolType
 import com.photoslop.app.paint.EditorState
+import com.photoslop.app.sound.StrokeSounds
 import kotlinx.coroutines.delay
+import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -612,6 +620,38 @@ private fun computeFit(area: IntSize, width: Int, height: Int): FitRect {
     )
 }
 
+private const val MIN_ZOOM = 1f
+private const val MAX_ZOOM = 12f
+
+/** Fits the artboard into [area] and then applies the user's zoom / pan. */
+private fun FitRect.zoomed(area: IntSize, zoom: Float, pan: Offset): FitRect {
+    if (zoom == 1f && pan == Offset.Zero) return this
+    val zoomedScale = scale * zoom
+    return FitRect(
+        left = area.width / 2f + pan.x - imageWidth * zoomedScale / 2f,
+        top = area.height / 2f + pan.y - imageHeight * zoomedScale / 2f,
+        scale = zoomedScale,
+        imageWidth = imageWidth,
+        imageHeight = imageHeight
+    )
+}
+
+private fun clampPan(pan: Offset, area: IntSize, fit: FitRect, zoom: Float): Offset {
+    if (area.width <= 0 || area.height <= 0) return Offset.Zero
+    if (zoom <= 1.001f) return Offset.Zero
+    val width = fit.imageWidth * fit.scale * zoom
+    val height = fit.imageHeight * fit.scale * zoom
+    val margin = min(area.width, area.height) * 0.12f
+    val limitX = (area.width / 2f + width / 2f - margin).coerceAtLeast(0f)
+    val limitY = (area.height / 2f + height / 2f - margin).coerceAtLeast(0f)
+    return Offset(
+        pan.x.coerceIn(-limitX, limitX),
+        pan.y.coerceIn(-limitY, limitY)
+    )
+}
+
+private enum class GestureMode { DRAW, TAP, PINCH }
+
 @Composable
 private fun DrawingCanvas(
     editor: EditorState,
@@ -620,11 +660,33 @@ private fun DrawingCanvas(
     onDismissTip: () -> Unit
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     var areaSize by remember { mutableStateOf(IntSize.Zero) }
     val fit = remember(areaSize, editor.width, editor.height) {
         computeFit(areaSize, editor.width, editor.height)
     }
+    var zoom by remember(editor.id) { mutableStateOf(1f) }
+    var pan by remember(editor.id) { mutableStateOf(Offset.Zero) }
+
+    val view = remember(fit, zoom, pan) { fit.zoomed(areaSize, zoom, pan) }
+    val viewState = rememberUpdatedState(view)
     val fitState = rememberUpdatedState(fit)
+
+    val sounds = remember(editor.id) { StrokeSounds(context.applicationContext) }
+    DisposableEffect(editor.id) {
+        onDispose { sounds.release() }
+    }
+
+    fun applyZoom(target: Float, focus: Offset) {
+        val next = target.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (kotlin.math.abs(next - zoom) < 0.0005f) return
+        val center = Offset(areaSize.width / 2f, areaSize.height / 2f)
+        val factor = next / zoom
+        var nextPan = focus - center - (focus - center - pan) * factor
+        if (next <= 1.001f) nextPan = Offset.Zero
+        zoom = next
+        pan = clampPan(nextPan, areaSize, fit, next)
+    }
 
     Box(Modifier.fillMaxSize().background(theme.bg)) {
         Canvas(
@@ -634,39 +696,110 @@ private fun DrawingCanvas(
                 .pointerInput(editor.id) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val rect = fitState.value
-                        val start = rect.toImage(down.position)
-                        val pressure = if (down.type == PointerType.Stylus) {
-                            down.pressure.coerceAtLeast(0.25f)
-                        } else {
-                            0.85f
-                        }
-                        editor.beginStroke(start.x, start.y, pressure)
-                        down.consume()
-                        var active = true
-                        while (active) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                active = false
+                        val tool = editor.tool
+                        val isTapTool = tool == ToolType.FILL || tool == ToolType.STICKER
+                        var mode = if (isTapTool) GestureMode.TAP else GestureMode.DRAW
+                        var moved = false
+                        val startPosition = down.position
+
+                        fun pressureOf(change: androidx.compose.ui.input.pointer.PointerInputChange): Float =
+                            if (change.type == PointerType.Stylus) {
+                                change.pressure.coerceAtLeast(0.25f)
                             } else {
-                                val point = rect.toImage(change.position)
-                                val currentPressure = if (change.type == PointerType.Stylus) {
-                                    change.pressure.coerceAtLeast(0.25f)
-                                } else {
-                                    0.85f
+                                0.85f
+                            }
+
+
+                        // Pinch handler, kept local so it can read/write zoom & pan.
+                        fun handlePinch(event: PointerEvent) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val old = zoom
+                            val next = (old * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                            val factor = next / old
+                            var nextPan = centroid - center -
+                                (centroid - center - pan) * factor + panChange
+                            if (next <= 1.001f) nextPan = Offset.Zero
+                            zoom = next
+                            pan = clampPan(nextPan, size, fitState.value, next)
+                        }
+
+                        if (mode == GestureMode.DRAW) {
+                            val start = viewState.value.toImage(down.position)
+                            editor.beginStroke(start.x, start.y, pressureOf(down))
+                            if (editor.isDrawingNow && editor.soundEnabled) sounds.start(tool)
+                            down.consume()
+                        }
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                if (mode == GestureMode.DRAW) {
+                                    editor.cancelStroke()
+                                    sounds.stop()
                                 }
-                                editor.moveStroke(point.x, point.y, currentPressure)
+                                mode = GestureMode.PINCH
+                                moved = true
+                                handlePinch(event)
+                                event.changes.forEach { change ->
+                                    if (change.pressed) change.consume()
+                                }
+                            } else if (pressed.size == 1 && mode != GestureMode.PINCH) {
+                                val change = pressed.first()
+                                if ((change.position - startPosition).getDistance() >
+                                    viewConfiguration.touchSlop
+                                ) {
+                                    moved = true
+                                }
+                                if (mode == GestureMode.DRAW) {
+                                    val point = viewState.value.toImage(change.position)
+                                    editor.moveStroke(point.x, point.y, pressureOf(change))
+                                }
                                 change.consume()
                             }
+                            if (event.changes.none { it.pressed }) break
                         }
-                        editor.endStroke()
+
+                        when (mode) {
+                            GestureMode.DRAW -> {
+                                editor.endStroke()
+                                sounds.stop()
+                            }
+                            GestureMode.TAP -> if (!moved) {
+                                val point = viewState.value.toImage(startPosition)
+                                editor.beginStroke(point.x, point.y, 0.85f)
+                            }
+                            GestureMode.PINCH -> Unit
+                        }
                     }
                 }
         ) {
             editor.revision
-            drawArtboard(editor, fit, theme)
+            drawArtboard(editor, view, theme)
         }
+
+        ZoomControls(
+            zoom = zoom,
+            onZoomIn = {
+                applyZoom(
+                    zoom * 1.6f,
+                    Offset(areaSize.width / 2f, areaSize.height / 2f)
+                )
+            },
+            onZoomOut = {
+                applyZoom(
+                    zoom / 1.6f,
+                    Offset(areaSize.width / 2f, areaSize.height / 2f)
+                )
+            },
+            onReset = { applyZoom(1f, Offset.Zero) },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, bottom = 10.dp)
+        )
 
         if (tipVisible) {
             Surface(
@@ -700,11 +833,65 @@ private fun DrawingCanvas(
     }
 }
 
-private fun DrawScope.drawArtboard(editor: EditorState, fit: FitRect, theme: ThemeSpec) {
-    val left = fit.left
-    val top = fit.top
-    val width = fit.width
-    val height = fit.height
+@Composable
+private fun ZoomControls(
+    zoom: Float,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalStrings.current
+    val theme = LocalAppTheme.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(theme.surface.copy(alpha = 0.92f))
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onZoomOut,
+            enabled = zoom > MIN_ZOOM + 0.001f,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_minus),
+                contentDescription = strings.zoomOut,
+                tint = if (zoom > MIN_ZOOM + 0.001f) theme.text else theme.muted.copy(alpha = 0.35f),
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Text(
+            text = "${(zoom * 100f).roundToInt()}%",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (zoom > 1.001f) theme.accent else theme.muted,
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onReset)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+        )
+        IconButton(
+            onClick = onZoomIn,
+            enabled = zoom < MAX_ZOOM - 0.001f,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_plus),
+                contentDescription = strings.zoomIn,
+                tint = if (zoom < MAX_ZOOM - 0.001f) theme.text else theme.muted.copy(alpha = 0.35f),
+                modifier = Modifier.size(17.dp)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: ThemeSpec) {
+    val left = view.left
+    val top = view.top
+    val width = view.width
+    val height = view.height
     if (width <= 0f || height <= 0f) return
 
     drawRect(
@@ -718,32 +905,29 @@ private fun DrawScope.drawArtboard(editor: EditorState, fit: FitRect, theme: The
         drawRect(Color.White, Offset(left, top), Size(width, height))
     }
 
-    val dstOffset = IntOffset(left.roundToInt(), top.roundToInt())
-    val dstSize = IntSize(
-        (editor.width * fit.scale).roundToInt().coerceAtLeast(1),
-        (editor.height * fit.scale).roundToInt().coerceAtLeast(1)
-    )
+    withTransform({
+        translate(left, top)
+        scale(view.scale, view.scale, pivot = Offset.Zero)
+    }) {
+        editor.layers.forEach { layer ->
+            if (layer.visible && layer.opacity > 0.001f) {
+                drawImage(
+                    image = layer.bitmap.asImageBitmap(),
+                    topLeft = Offset.Zero,
+                    alpha = layer.opacity,
+                    filterQuality = FilterQuality.Medium
+                )
+            }
+        }
 
-    editor.layers.forEach { layer ->
-        if (layer.visible && layer.opacity > 0.001f) {
+        editor.previewBitmap?.let { preview ->
             drawImage(
-                image = layer.bitmap.asImageBitmap(),
-                dstOffset = dstOffset,
-                dstSize = dstSize,
-                alpha = layer.opacity,
-                filterQuality = FilterQuality.Medium
+                image = preview.asImageBitmap(),
+                topLeft = Offset.Zero,
+                alpha = editor.previewAlpha,
+                filterQuality = FilterQuality.Low
             )
         }
-    }
-
-    editor.previewBitmap?.let { preview ->
-        drawImage(
-            image = preview.asImageBitmap(),
-            dstOffset = dstOffset,
-            dstSize = dstSize,
-            alpha = editor.previewAlpha,
-            filterQuality = FilterQuality.Low
-        )
     }
 
     drawRect(
@@ -761,19 +945,35 @@ private fun DrawScope.drawChecker(
     height: Float,
     theme: ThemeSpec
 ) {
-    drawRect(checkerLight(theme), Offset(left, top), Size(width, height))
-    val cell = (min(width, height) / 18f).coerceIn(8f, 26f)
-    var row = 0
-    var y = 0f
-    while (y < height) {
-        var x = if (row % 2 == 0) 0f else cell
-        while (x < width) {
-            drawRect(
-                checkerDark(theme),
-                topLeft = Offset(left + x, top + y),
-                size = Size(min(cell, width - x), min(cell, height - y))
-            )
-            x += cell * 2f
+    val clipLeft = left.coerceAtLeast(0f)
+    val clipTop = top.coerceAtLeast(0f)
+    val clipRight = (left + width).coerceAtMost(size.width)
+    val clipBottom = (top + height).coerceAtMost(size.height)
+    if (clipRight <= clipLeft || clipBottom <= clipTop) return
+
+    drawRect(
+        checkerLight(theme),
+        Offset(clipLeft, clipTop),
+        Size(clipRight - clipLeft, clipBottom - clipTop)
+    )
+    val cell = (min(size.width, size.height) / 18f).coerceIn(8f, 26f)
+    var row = floor((clipTop - top) / cell).toInt()
+    var y = top + row * cell
+    while (y < clipBottom) {
+        var col = floor((clipLeft - left) / cell).toInt()
+        var x = left + col * cell
+        while (x < clipRight) {
+            if ((row + col) % 2 != 0) {
+                val x0 = max(x, clipLeft)
+                val y0 = max(y, clipTop)
+                val x1 = min(x + cell, clipRight)
+                val y1 = min(y + cell, clipBottom)
+                if (x1 > x0 && y1 > y0) {
+                    drawRect(checkerDark(theme), Offset(x0, y0), Size(x1 - x0, y1 - y0))
+                }
+            }
+            x += cell
+            col++
         }
         y += cell
         row++
