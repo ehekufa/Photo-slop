@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.photoslop.app.model.AppSettings
+import com.photoslop.app.model.BackgroundPattern
 import com.photoslop.app.model.BrushParams
 import com.photoslop.app.model.BrushPreset
 import com.photoslop.app.model.Lang
@@ -32,7 +33,12 @@ class Store(context: Context) {
             autosave = prefs.getBoolean("autosave", true),
             checker = prefs.getBoolean("checker", true),
             tips = prefs.getBoolean("tips", true),
-            sounds = prefs.getBoolean("sounds", true)
+            sounds = prefs.getBoolean("sounds", true),
+            wallpaperDim = prefs.getFloat("wallpaperDim", 0.35f),
+            wallpaperBlur = prefs.getFloat("wallpaperBlur", 0f),
+            wallpaperPattern = runCatching {
+                BackgroundPattern.valueOf(prefs.getString("wallpaperPattern", "NONE") ?: "NONE")
+            }.getOrDefault(BackgroundPattern.NONE)
         )
         set(value) {
             prefs.edit()
@@ -41,6 +47,9 @@ class Store(context: Context) {
                 .putBoolean("checker", value.checker)
                 .putBoolean("tips", value.tips)
                 .putBoolean("sounds", value.sounds)
+                .putFloat("wallpaperDim", value.wallpaperDim)
+                .putFloat("wallpaperBlur", value.wallpaperBlur)
+                .putString("wallpaperPattern", value.wallpaperPattern.name)
                 .apply()
         }
 

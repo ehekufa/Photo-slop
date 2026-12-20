@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.photoslop.app.AppState
 import com.photoslop.app.R
+import com.photoslop.app.model.WallpaperScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -52,6 +53,20 @@ fun MenuScreen(app: AppState, onDraw: () -> Unit, onSettings: () -> Unit) {
                 )
             )
     ) {
+        WallpaperBackdrop(
+            app = app,
+            screen = WallpaperScreen.MENU,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, theme.bg.copy(alpha = 0.72f))
+                    )
+                )
+        )
         Box(
             Modifier
                 .align(Alignment.TopEnd)

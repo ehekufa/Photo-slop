@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.photoslop.app.AppState
 import com.photoslop.app.R
 import com.photoslop.app.model.ProjectMeta
+import com.photoslop.app.model.WallpaperScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,7 +70,13 @@ fun GalleryScreen(
 
     BackHandler(onBack = onBack)
 
-    Column(Modifier.fillMaxSize().background(theme.bg)) {
+    Box(Modifier.fillMaxSize()) {
+        WallpaperBackdrop(
+            app = app,
+            screen = WallpaperScreen.GALLERY,
+            modifier = Modifier.fillMaxSize()
+        )
+        Column(Modifier.fillMaxSize()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -293,6 +300,8 @@ fun GalleryScreen(
             }
         )
     }
+}
+
 }
 
 @Composable

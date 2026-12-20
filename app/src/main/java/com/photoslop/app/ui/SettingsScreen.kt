@@ -1,9 +1,13 @@
 package com.photoslop.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -12,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -30,13 +35,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.photoslop.app.AppState
 import com.photoslop.app.R
+import com.photoslop.app.model.BackgroundPattern
 import com.photoslop.app.model.Lang
+import com.photoslop.app.model.WallpaperScreen
 import com.photoslop.app.model.newId
 import kotlin.math.roundToInt
 
@@ -46,6 +54,25 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
     val theme = LocalAppTheme.current
 
     var showThemeEditor by remember { mutableStateOf(false) }
+    var wallpaperTarget by remember { mutableStateOf<WallpaperScreen?>(null) }
+    val context = LocalContext.current
+    val wallpaperPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val target = wallpaperTarget
+        if (uri != null && target != null) {
+            val saved = app.setWallpaper(target, uri)
+            Toast.makeText(
+                context,
+                if (saved) strings.wallpaperDone else strings.wallpaperFailed,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        wallpaperTarget = null
+    }
+    val wallpaperFiles = remember(app.wallpaperVersion) {
+        WallpaperScreen.entries.associateWith { app.wallpaperStore.has(it) }
+    }
     var editingTheme by remember { mutableStateOf<ThemeSpec?>(null) }
     var deleteThemeTarget by remember { mutableStateOf<ThemeSpec?>(null) }
 
@@ -172,6 +199,97 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(strings.createTheme, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            SettingsCard(
+                title = strings.wallpapers,
+                subtitle = strings.wallpapersHint,
+                icon = R.drawable.ic_photo
+            ) {
+                val screens = listOf(
+                    WallpaperScreen.MENU to strings.wallpaperMenu,
+                    WallpaperScreen.GALLERY to strings.wallpaperGallery,
+                    WallpaperScreen.EDITOR to strings.wallpaperEditor
+                )
+                screens.forEach { (screen, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = theme.text,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (wallpaperFiles[screen] == true) {
+                            IconButton(onClick = { app.clearWallpaper(screen) }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_trash),
+                                    contentDescription = strings.wallpaperClear,
+                                    tint = theme.muted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                wallpaperTarget = screen
+                                wallpaperPicker.launch("image/*")
+                            }
+                        ) {
+                            Text(strings.wallpaperPick, color = theme.accent)
+                        }
+                    }
+                }
+
+                SliderRow(
+                    label = strings.wallpaperDim,
+                    value = app.settings.wallpaperDim,
+                    valueText = percentText(app.settings.wallpaperDim),
+                    range = 0f..0.85f
+                ) { value ->
+                    app.updateSettings(app.settings.copy(wallpaperDim = value))
+                }
+
+                SliderRow(
+                    label = strings.wallpaperBlur,
+                    value = app.settings.wallpaperBlur,
+                    valueText = "${app.settings.wallpaperBlur.roundToInt()}",
+                    range = 0f..24f
+                ) { value ->
+                    app.updateSettings(app.settings.copy(wallpaperBlur = value))
+                }
+                Text(
+                    strings.wallpaperBlurHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.muted
+                )
+
+                Text(
+                    strings.wallpaperPattern,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = theme.text
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val patterns = listOf(
+                        BackgroundPattern.NONE to strings.patternNone,
+                        BackgroundPattern.HEARTS to strings.patternHearts,
+                        BackgroundPattern.STARS to strings.patternStars,
+                        BackgroundPattern.GRID to strings.patternGrid
+                    )
+                    patterns.forEach { (pattern, label) ->
+                        SelectChip(
+                            label = label,
+                            selected = app.settings.wallpaperPattern == pattern,
+                            onClick = {
+                                app.updateSettings(app.settings.copy(wallpaperPattern = pattern))
+                            }
+                        )
+                    }
                 }
             }
 

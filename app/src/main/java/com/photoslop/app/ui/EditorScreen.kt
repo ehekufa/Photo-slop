@@ -51,6 +51,7 @@ import com.photoslop.app.AppState
 import com.photoslop.app.R
 import com.photoslop.app.model.BrushPreset
 import com.photoslop.app.model.GuideType
+import com.photoslop.app.model.WallpaperScreen
 import com.photoslop.app.model.ProjectMeta
 import com.photoslop.app.model.ToolType
 import com.photoslop.app.paint.EditorState
@@ -157,6 +158,11 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
         )
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            WallpaperBackdrop(
+                app = app,
+                screen = WallpaperScreen.EDITOR,
+                modifier = Modifier.fillMaxSize()
+            )
             DrawingCanvas(
                 editor = editor,
                 theme = theme,
@@ -717,7 +723,7 @@ private fun DrawingCanvas(
         pan = clampPan(nextPan, areaSize, fit, next)
     }
 
-    Box(Modifier.fillMaxSize().background(theme.bg)) {
+    Box(Modifier.fillMaxSize()) {
         Canvas(
             Modifier
                 .fillMaxSize()

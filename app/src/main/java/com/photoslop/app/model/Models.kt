@@ -13,6 +13,12 @@ enum class ToolType { PEN, PENCIL, MARKER, ERASER, SPRAY, GLOW, FILL, STICKER, C
 /** On-canvas guides that constrain a stroke to their outline. */
 enum class GuideType { RULER, CIRCLE, TRIANGLE, SQUARE }
 
+/** Screens that can have their own wallpaper. */
+enum class WallpaperScreen { MENU, GALLERY, EDITOR }
+
+/** Built-in background patterns drawn over the wallpaper. */
+enum class BackgroundPattern { NONE, HEARTS, STARS, GRID }
+
 data class BrushParams(
     val tool: ToolType = ToolType.PEN,
     val size: Float = 10f,
@@ -56,7 +62,10 @@ data class AppSettings(
     val autosave: Boolean = true,
     val checker: Boolean = true,
     val tips: Boolean = true,
-    val sounds: Boolean = true
+    val sounds: Boolean = true,
+    val wallpaperDim: Float = 0.35f,
+    val wallpaperBlur: Float = 0f,
+    val wallpaperPattern: BackgroundPattern = BackgroundPattern.NONE
 )
 
 class Layer(

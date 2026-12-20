@@ -117,6 +117,23 @@ interface Strings {
     val languageHint: String
     val themeTitle: String
     val themeHint: String
+    val wallpapers: String
+    val wallpapersHint: String
+    val wallpaperMenu: String
+    val wallpaperGallery: String
+    val wallpaperEditor: String
+    val wallpaperPick: String
+    val wallpaperClear: String
+    val wallpaperDim: String
+    val wallpaperBlur: String
+    val wallpaperBlurHint: String
+    val wallpaperPattern: String
+    val patternNone: String
+    val patternHearts: String
+    val patternStars: String
+    val patternGrid: String
+    val wallpaperDone: String
+    val wallpaperFailed: String
     val createTheme: String
     val editTheme: String
     val drawing: String
@@ -316,6 +333,23 @@ object Ru : Strings {
     override val languageHint = "Интерфейс переключится сразу"
     override val themeTitle = "Тема"
     override val themeHint = "Встроенные и твои темы"
+    override val wallpapers = "Обои экранов"
+    override val wallpapersHint = "Своя картинка для меню, галереи и редактора"
+    override val wallpaperMenu = "Главное меню"
+    override val wallpaperGallery = "Галерея рисунков"
+    override val wallpaperEditor = "Подложка редактора"
+    override val wallpaperPick = "Выбрать"
+    override val wallpaperClear = "Убрать"
+    override val wallpaperDim = "Затемнение фона"
+    override val wallpaperBlur = "Размытие фона"
+    override val wallpaperBlurHint = "Работает на Android 12 и новее"
+    override val wallpaperPattern = "Узор"
+    override val patternNone = "Нет"
+    override val patternHearts = "Сердечки"
+    override val patternStars = "Звёздочки"
+    override val patternGrid = "Сетка"
+    override val wallpaperDone = "Обои обновлены"
+    override val wallpaperFailed = "Не получилось загрузить картинку"
     override val createTheme = "Создать тему"
     override val editTheme = "Редактировать тему"
     override val drawing = "Рисование"
@@ -503,6 +537,23 @@ object En : Strings {
     override val languageHint = "The interface switches instantly"
     override val themeTitle = "Theme"
     override val themeHint = "Built-in and your own themes"
+    override val wallpapers = "Screen wallpapers"
+    override val wallpapersHint = "Your own picture for the menu, gallery and editor"
+    override val wallpaperMenu = "Main menu"
+    override val wallpaperGallery = "Drawing gallery"
+    override val wallpaperEditor = "Editor backdrop"
+    override val wallpaperPick = "Choose"
+    override val wallpaperClear = "Remove"
+    override val wallpaperDim = "Background dim"
+    override val wallpaperBlur = "Background blur"
+    override val wallpaperBlurHint = "Works on Android 12 and newer"
+    override val wallpaperPattern = "Pattern"
+    override val patternNone = "None"
+    override val patternHearts = "Hearts"
+    override val patternStars = "Stars"
+    override val patternGrid = "Grid"
+    override val wallpaperDone = "Wallpaper updated"
+    override val wallpaperFailed = "Could not load the picture"
     override val createTheme = "Create theme"
     override val editTheme = "Edit theme"
     override val drawing = "Drawing"

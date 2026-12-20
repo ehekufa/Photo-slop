@@ -1,13 +1,16 @@
 package com.photoslop.app
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -19,10 +22,12 @@ import androidx.core.view.WindowCompat
 import com.photoslop.app.data.ProjectStore
 import com.photoslop.app.data.StickerStore
 import com.photoslop.app.data.Store
+import com.photoslop.app.data.WallpaperStore
 import com.photoslop.app.model.AppSettings
 import com.photoslop.app.model.BrushPreset
 import com.photoslop.app.model.Lang
 import com.photoslop.app.model.ProjectMeta
+import com.photoslop.app.model.WallpaperScreen
 import com.photoslop.app.model.stringsFor
 import com.photoslop.app.ui.BuiltInThemes
 import com.photoslop.app.ui.EditorScreen
@@ -37,6 +42,12 @@ class AppState(context: Context) {
     val store = Store(context)
     val projectStore = ProjectStore(context)
     val stickerStore = StickerStore(context)
+    val wallpaperStore = WallpaperStore(context)
+
+    private val resolver: ContentResolver = context.applicationContext.contentResolver
+
+    var wallpaperVersion by mutableIntStateOf(0)
+        private set
 
     var lang by mutableStateOf(store.lang)
         private set
@@ -76,6 +87,17 @@ class AppState(context: Context) {
     fun updateSettings(value: AppSettings) {
         store.settings = value
         settings = value
+    }
+
+    fun setWallpaper(screen: WallpaperScreen, uri: Uri): Boolean {
+        val saved = wallpaperStore.save(screen, uri, resolver)
+        if (saved) wallpaperVersion++
+        return saved
+    }
+
+    fun clearWallpaper(screen: WallpaperScreen) {
+        wallpaperStore.clear(screen)
+        wallpaperVersion++
     }
 
     fun saveBrush(value: BrushPreset) {
