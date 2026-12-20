@@ -84,6 +84,7 @@ fun toolIconRes(tool: ToolType): Int = when (tool) {
     ToolType.FILL -> R.drawable.ic_fill
     ToolType.STICKER -> R.drawable.ic_sticker
     ToolType.EYEDROPPER -> R.drawable.ic_pipette
+    ToolType.LASSO -> R.drawable.ic_lasso
     ToolType.CUSTOM -> R.drawable.ic_sparkles
 }
 

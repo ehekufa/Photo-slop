@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -85,7 +86,8 @@ private val EditorTools = listOf(
     ToolType.GLOW,
     ToolType.FILL,
     ToolType.STICKER,
-    ToolType.EYEDROPPER
+    ToolType.EYEDROPPER,
+    ToolType.LASSO
 )
 
 @Composable
@@ -729,7 +731,7 @@ private fun clampPan(pan: Offset, area: IntSize, fit: FitRect, zoom: Float): Off
     )
 }
 
-private enum class GestureMode { DRAW, TAP, PINCH }
+private enum class GestureMode { DRAW, TAP, PINCH, LASSO, MOVE_SELECTION }
 
 @Composable
 private fun DrawingCanvas(
@@ -779,9 +781,25 @@ private fun DrawingCanvas(
                         val isTapTool = tool == ToolType.FILL ||
                             tool == ToolType.STICKER ||
                             tool == ToolType.EYEDROPPER
-                        var mode = if (isTapTool) GestureMode.TAP else GestureMode.DRAW
+                        val isLassoTool = tool == ToolType.LASSO
+                        var mode = when {
+                            isTapTool -> GestureMode.TAP
+                            isLassoTool -> GestureMode.LASSO
+                            else -> GestureMode.DRAW
+                        }
                         var moved = false
                         val startPosition = down.position
+                        var lastImage = viewState.value.toImage(down.position)
+
+                        if (isLassoTool) {
+                            if (editor.selectionHitTest(lastImage)) {
+                                mode = GestureMode.MOVE_SELECTION
+                            } else {
+                                if (editor.selection != null) editor.commitSelection()
+                                editor.clearLassoPath()
+                                editor.addLassoPoint(lastImage.x, lastImage.y)
+                            }
+                        }
 
                         val activeGuide = editor.guide
                         val handleHit = if (activeGuide != null) {
@@ -868,6 +886,9 @@ private fun DrawingCanvas(
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.size >= 2) {
+                                if (mode == GestureMode.LASSO) {
+                                    editor.clearLassoPath()
+                                }
                                 if (mode == GestureMode.DRAW) {
                                     editor.cancelStroke()
                                     sounds.stop()
@@ -885,9 +906,25 @@ private fun DrawingCanvas(
                                 ) {
                                     moved = true
                                 }
-                                if (mode == GestureMode.DRAW) {
-                                    val point = viewState.value.toImage(change.position)
-                                    editor.moveStroke(point.x, point.y, pressureOf(change))
+                                when (mode) {
+                                    GestureMode.DRAW -> {
+                                        val point = viewState.value.toImage(change.position)
+                                        editor.moveStroke(point.x, point.y, pressureOf(change))
+                                    }
+                                    GestureMode.LASSO -> {
+                                        val point = viewState.value.toImage(change.position)
+                                        editor.addLassoPoint(point.x, point.y)
+                                        lastImage = point
+                                    }
+                                    GestureMode.MOVE_SELECTION -> {
+                                        val point = viewState.value.toImage(change.position)
+                                        editor.moveSelection(
+                                            point.x - lastImage.x,
+                                            point.y - lastImage.y
+                                        )
+                                        lastImage = point
+                                    }
+                                    else -> Unit
                                 }
                                 change.consume()
                             }
@@ -907,6 +944,8 @@ private fun DrawingCanvas(
                                     editor.beginStroke(point.x, point.y, 0.85f)
                                 }
                             }
+                            GestureMode.LASSO -> editor.captureLasso()
+                            GestureMode.MOVE_SELECTION -> Unit
                             GestureMode.PINCH -> Unit
                         }
                     }
@@ -1108,6 +1147,46 @@ private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: Th
                 filterQuality = FilterQuality.Medium
             )
         }
+    }
+
+    editor.selection?.let { selected ->
+        val selectedOffset = IntOffset(
+            (view.left + selected.position.x * view.scale).roundToInt(),
+            (view.top + selected.position.y * view.scale).roundToInt()
+        )
+        val selectedSize = IntSize(
+            (selected.bitmap.width * view.scale).roundToInt().coerceAtLeast(1),
+            (selected.bitmap.height * view.scale).roundToInt().coerceAtLeast(1)
+        )
+        drawImage(
+            image = selected.bitmap.asImageBitmap(),
+            dstOffset = selectedOffset,
+            dstSize = selectedSize,
+            filterQuality = FilterQuality.Medium
+        )
+        drawRect(
+            color = theme.accent.copy(alpha = 0.85f),
+            topLeft = Offset(selectedOffset.x.toFloat(), selectedOffset.y.toFloat()),
+            size = Size(selectedSize.width.toFloat(), selectedSize.height.toFloat()),
+            style = Stroke(1.5.dp.toPx())
+        )
+    }
+
+    if (editor.lassoPath.size > 1) {
+        val lassoPath = Path()
+        editor.lassoPath.forEachIndexed { index, point ->
+            val screen = view.toScreen(point)
+            if (index == 0) lassoPath.moveTo(screen.x, screen.y)
+            else lassoPath.lineTo(screen.x, screen.y)
+        }
+        drawPath(
+            path = lassoPath,
+            color = theme.accent.copy(alpha = 0.85f),
+            style = Stroke(
+                width = 1.6.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
+            )
+        )
     }
 
     editor.previewBitmap?.let { preview ->

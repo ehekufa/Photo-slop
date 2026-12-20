@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
@@ -49,6 +50,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -193,6 +196,118 @@ class EditorState(
         return snapToGuide(current, Offset(x, y))
     }
 
+    // ── Lasso selection ─────────────────────────────────────────
+    class Selection(
+        val bitmap: Bitmap,
+        val layerId: String,
+        var position: Offset
+    )
+
+    var selection by mutableStateOf<Selection?>(null)
+        private set
+    val lassoPath = mutableStateListOf<Offset>()
+
+    fun addLassoPoint(x: Float, y: Float) {
+        lassoPath.add(Offset(x, y))
+        revision++
+    }
+
+    fun clearLassoPath() {
+        if (lassoPath.isNotEmpty()) {
+            lassoPath.clear()
+            revision++
+        }
+    }
+
+    fun selectionHitTest(point: Offset): Boolean {
+        val selected = selection ?: return false
+        return point.x >= selected.position.x &&
+            point.x <= selected.position.x + selected.bitmap.width &&
+            point.y >= selected.position.y &&
+            point.y <= selected.position.y + selected.bitmap.height
+    }
+
+    fun moveSelection(dx: Float, dy: Float) {
+        val selected = selection ?: return
+        selected.position = Offset(selected.position.x + dx, selected.position.y + dy)
+        revision++
+    }
+
+    /** Lifts the pixels inside the drawn path into a floating selection. */
+    fun captureLasso() {
+        if (lassoPath.size < 3) {
+            clearLassoPath()
+            return
+        }
+        val layer = activeLayer
+        if (layer == null) {
+            clearLassoPath()
+            return
+        }
+        val points = lassoPath.toList()
+        clearLassoPath()
+
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        points.forEach { point ->
+            minX = minOf(minX, point.x)
+            minY = minOf(minY, point.y)
+            maxX = maxOf(maxX, point.x)
+            maxY = maxOf(maxY, point.y)
+        }
+        val left = floor(minX).toInt().coerceIn(0, width - 1)
+        val top = floor(minY).toInt().coerceIn(0, height - 1)
+        val right = ceil(maxX).toInt().coerceIn(left + 1, width)
+        val bottom = ceil(maxY).toInt().coerceIn(top + 1, height)
+        val w = right - left
+        val h = bottom - top
+        if (w < 2 || h < 2) return
+
+        val clipPath = Path().apply {
+            moveTo(points[0].x - left, points[0].y - top)
+            for (index in 1 until points.size) {
+                lineTo(points[index].x - left, points[index].y - top)
+            }
+            close()
+        }
+
+        val extracted = BitmapTools.blank(w, h, null)
+        val extractCanvas = Canvas(extracted)
+        extractCanvas.clipPath(clipPath)
+        extractCanvas.drawBitmap(layer.bitmap, -left.toFloat(), -top.toFloat(), null)
+
+        val snapshot = BitmapTools.copyOf(layer.bitmap)
+        Canvas(layer.bitmap).apply {
+            clipPath(clipPath)
+            drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        }
+        pushUndo(PixelUndo(layer.id, snapshot))
+        selection = Selection(extracted, layer.id, Offset(left.toFloat(), top.toFloat()))
+        notify(stringsFor(store.lang).lassoHint)
+        revision++
+        scheduleSave()
+    }
+
+    /** Drops the floating selection back onto its layer. */
+    fun commitSelection() {
+        val selected = selection ?: return
+        selection = null
+        val layer = layers.firstOrNull { it.id == selected.layerId }
+        if (layer != null && !layer.bitmap.isRecycled) {
+            Canvas(layer.bitmap).drawBitmap(
+                selected.bitmap,
+                selected.position.x,
+                selected.position.y,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+            revision++
+            scheduleSave()
+        }
+        selected.bitmap.recycle()
+    }
+
     val previewBitmap: Bitmap?
         get() = if (isDrawingNow && !strokeIsEraser) strokeBitmap else null
     val previewAlpha: Float get() = strokeOpacity
@@ -208,6 +323,7 @@ class EditorState(
     // ── Tools & brush ───────────────────────────────────────────
 
     fun selectTool(type: ToolType) {
+        if (selection != null) commitSelection()
         if (type == ToolType.FILL || type == ToolType.STICKER || type == ToolType.EYEDROPPER) {
             tool = type
             activePresetId = null
@@ -880,6 +996,7 @@ class EditorState(
     }
 
     fun flush(onDone: (() -> Unit)? = null) {
+        if (selection != null) commitSelection()
         saveJob?.cancel()
         scope.launch { runSave(onDone) }
     }

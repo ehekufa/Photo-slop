@@ -199,6 +199,8 @@ interface Strings {
     val toolSticker: String
     val toolCustom: String
     val toolEyedropper: String
+    val toolLasso: String
+    val lassoHint: String
     val blendNormal: String
     val blendMultiply: String
     val blendScreen: String
@@ -229,6 +231,7 @@ interface Strings {
         ToolType.FILL -> toolFill
         ToolType.STICKER -> toolSticker
         ToolType.EYEDROPPER -> toolEyedropper
+        ToolType.LASSO -> toolLasso
         ToolType.CUSTOM -> toolCustom
     }
 
@@ -444,6 +447,8 @@ object Ru : Strings {
     override val toolSticker = "Стикер"
     override val toolCustom = "Эффект"
     override val toolEyedropper = "Пипетка"
+    override val toolLasso = "Лассо"
+    override val lassoHint = "Выделение можно перетащить; тап вне него закрепит."
     override val blendNormal = "Обычный"
     override val blendMultiply = "Умножение"
     override val blendScreen = "Экран"
@@ -668,6 +673,8 @@ object En : Strings {
     override val toolSticker = "Sticker"
     override val toolCustom = "Effect"
     override val toolEyedropper = "Eyedropper"
+    override val toolLasso = "Lasso"
+    override val lassoHint = "Drag the selection to move it; tap outside to drop it."
     override val blendNormal = "Normal"
     override val blendMultiply = "Multiply"
     override val blendScreen = "Screen"

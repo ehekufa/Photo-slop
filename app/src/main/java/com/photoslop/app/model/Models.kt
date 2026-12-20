@@ -8,7 +8,9 @@ import java.util.UUID
 
 enum class Lang { RU, EN }
 
-enum class ToolType { PEN, PENCIL, MARKER, ERASER, SPRAY, GLOW, FILL, STICKER, EYEDROPPER, CUSTOM }
+enum class ToolType {
+    PEN, PENCIL, MARKER, ERASER, SPRAY, GLOW, FILL, STICKER, EYEDROPPER, LASSO, CUSTOM
+}
 
 /** How a layer is composited onto the layers below. */
 enum class LayerBlend { NORMAL, MULTIPLY, SCREEN, ADD, OVERLAY }
@@ -115,6 +117,7 @@ fun defaultBrush(tool: ToolType): BrushParams = when (tool) {
 
 fun toolNameKey(tool: ToolType): String = when (tool) {
     ToolType.EYEDROPPER -> "eyedropper"
+    ToolType.LASSO -> "lasso"
     ToolType.PEN -> "pen"
     ToolType.PENCIL -> "pencil"
     ToolType.MARKER -> "marker"
