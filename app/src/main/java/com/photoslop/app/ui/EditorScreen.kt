@@ -42,6 +42,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -913,7 +914,8 @@ private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: Th
             if (layer.visible && layer.opacity > 0.001f) {
                 drawImage(
                     image = layer.bitmap.asImageBitmap(),
-                    topLeft = Offset.Zero,
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(editor.width, editor.height),
                     alpha = layer.opacity,
                     filterQuality = FilterQuality.Medium
                 )
@@ -923,7 +925,8 @@ private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: Th
         editor.previewBitmap?.let { preview ->
             drawImage(
                 image = preview.asImageBitmap(),
-                topLeft = Offset.Zero,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(editor.width, editor.height),
                 alpha = editor.previewAlpha,
                 filterQuality = FilterQuality.Low
             )
