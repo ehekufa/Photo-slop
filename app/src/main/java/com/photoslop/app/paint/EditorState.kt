@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.photoslop.app.data.BitmapTools
@@ -23,6 +24,7 @@ import com.photoslop.app.data.StickerStore
 import com.photoslop.app.data.Store
 import com.photoslop.app.model.BrushParams
 import com.photoslop.app.model.BrushPreset
+import com.photoslop.app.model.GuideType
 import com.photoslop.app.model.Lang
 import com.photoslop.app.model.Layer
 import com.photoslop.app.model.LayerMeta
@@ -45,6 +47,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 class EditorState(
@@ -133,6 +136,60 @@ class EditorState(
     val checker: Boolean get() = store.settings.checker
     val soundEnabled: Boolean get() = store.settings.sounds
 
+    // ── Shape guides (ruler / circle / polygon) ──────────────────
+    var guideType by mutableStateOf<GuideType?>(null)
+        private set
+    var guideCenter by mutableStateOf(Offset.Zero)
+        private set
+    var guideRadius by mutableStateOf(0f)
+        private set
+    var guideAngle by mutableStateOf(0f)
+        private set
+
+    val guide: GuideGeometry?
+        get() = guideType?.let { GuideGeometry(it, guideCenter, guideRadius, guideAngle) }
+
+    fun setGuideType(type: GuideType?) {
+        if (type == null) {
+            guideType = null
+            return
+        }
+        val keepPlacement = guideType != null && guideRadius > 1f
+        guideType = type
+        if (!keepPlacement) {
+            guideCenter = Offset(width / 2f, height / 2f)
+            guideRadius = when (type) {
+                GuideType.RULER -> min(width, height) * 0.42f
+                else -> min(width, height) * 0.32f
+            }
+            guideAngle = 0f
+        }
+    }
+
+    fun moveGuide(dx: Float, dy: Float) {
+        if (guideType == null) return
+        guideCenter = Offset(
+            (guideCenter.x + dx).coerceIn(0f, width.toFloat()),
+            (guideCenter.y + dy).coerceIn(0f, height.toFloat())
+        )
+    }
+
+    fun rotateGuide(angle: Float) {
+        if (guideType == null) return
+        guideAngle = angle
+    }
+
+    fun resizeGuide(radius: Float) {
+        if (guideType == null) return
+        val limit = hypot(width.toFloat(), height.toFloat())
+        guideRadius = radius.coerceIn(16f, limit)
+    }
+
+    private fun constrain(x: Float, y: Float): Offset {
+        val current = guide ?: return Offset(x, y)
+        return snapToGuide(current, Offset(x, y))
+    }
+
     val previewBitmap: Bitmap?
         get() = if (isDrawingNow && !strokeIsEraser) strokeBitmap else null
     val previewAlpha: Float get() = strokeOpacity
@@ -211,6 +268,7 @@ class EditorState(
             else -> Unit
         }
         addRecentColor(color)
+        val startPoint = constrain(x, y)
         isDrawingNow = true
         pendingLayerId = layer.id
         pendingUndo = BitmapTools.copyOf(layer.bitmap)
@@ -224,20 +282,21 @@ class EditorState(
             buffer.eraseColor(android.graphics.Color.TRANSPARENT)
             strokeTarget = Canvas(buffer)
         }
-        lastX = x
-        lastY = y
-        smoothX = x
-        smoothY = y
+        lastX = startPoint.x
+        lastY = startPoint.y
+        smoothX = startPoint.x
+        smoothY = startPoint.y
         carry = 0f
-        strokeEngine?.dab(strokeTarget!!, x, y, pressure)
+        strokeEngine?.dab(strokeTarget!!, startPoint.x, startPoint.y, pressure)
         revision++
     }
 
     fun moveStroke(x: Float, y: Float, pressure: Float) {
         if (!isDrawingNow) return
+        val point = constrain(x, y)
         val factor = 1f - smoothing.coerceIn(0f, 0.9f) * 0.85f
-        smoothX += (x - smoothX) * factor
-        smoothY += (y - smoothY) * factor
+        smoothX += (point.x - smoothX) * factor
+        smoothY += (point.y - smoothY) * factor
         strokeAlong(smoothX, smoothY, pressure)
         revision++
     }

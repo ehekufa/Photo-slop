@@ -10,6 +10,9 @@ enum class Lang { RU, EN }
 
 enum class ToolType { PEN, PENCIL, MARKER, ERASER, SPRAY, GLOW, FILL, STICKER, CUSTOM }
 
+/** On-canvas guides that constrain a stroke to their outline. */
+enum class GuideType { RULER, CIRCLE, TRIANGLE, SQUARE }
+
 data class BrushParams(
     val tool: ToolType = ToolType.PEN,
     val size: Float = 10f,

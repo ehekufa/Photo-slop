@@ -59,6 +59,14 @@ interface Strings {
     val undo: String
     val redo: String
     val layers: String
+    val stabilizer: String
+    val stabilizerHint: String
+    val shapes: String
+    val shapesHint: String
+    val shapeNone: String
+    val guideHint: String
+
+    fun shapeName(type: GuideType): String
     val resizeCanvas: String
     val resizeHint: String
     val clearLayer: String
@@ -246,6 +254,18 @@ object Ru : Strings {
     override val undo = "Отменить"
     override val redo = "Повторить"
     override val layers = "Слои"
+    override val stabilizer = "Стабилизатор"
+    override val stabilizerHint = "Сглаживает дрожание руки: чем выше значение, тем плавнее и медленнее линия."
+    override val shapes = "Фигуры"
+    override val shapesHint = "Линейка, круг или треугольник ограничивают штрих своим контуром."
+    override val shapeNone = "Без фигуры"
+    override val guideHint = "Ручки на холсте: одна вращает фигуру, вторая меняет размер, центр — перенос."
+    override fun shapeName(type: GuideType): String = when (type) {
+        GuideType.RULER -> "Линейка"
+        GuideType.CIRCLE -> "Круг"
+        GuideType.TRIANGLE -> "Треугольник"
+        GuideType.SQUARE -> "Квадрат"
+    }
     override val resizeCanvas = "Размер холста"
     override val resizeHint = "Содержимое останется в левом верхнем углу. При уменьшении края обрежутся."
     override val clearLayer = "Очистить слой"
@@ -421,6 +441,18 @@ object En : Strings {
     override val undo = "Undo"
     override val redo = "Redo"
     override val layers = "Layers"
+    override val stabilizer = "Stabilizer"
+    override val stabilizerHint = "Smoothes hand shake: the higher the value, the smoother and slower the line."
+    override val shapes = "Shapes"
+    override val shapesHint = "A ruler, circle or triangle keeps the stroke on its outline."
+    override val shapeNone = "No shape"
+    override val guideHint = "Handles on the canvas: one rotates the shape, one resizes it, the centre moves it."
+    override fun shapeName(type: GuideType): String = when (type) {
+        GuideType.RULER -> "Ruler"
+        GuideType.CIRCLE -> "Circle"
+        GuideType.TRIANGLE -> "Triangle"
+        GuideType.SQUARE -> "Square"
+    }
     override val resizeCanvas = "Canvas size"
     override val resizeHint = "Content stays in the top-left corner. Shrinking crops the edges."
     override val clearLayer = "Clear layer"

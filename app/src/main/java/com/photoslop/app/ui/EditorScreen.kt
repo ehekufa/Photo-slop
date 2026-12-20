@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -49,12 +50,17 @@ import androidx.compose.ui.unit.sp
 import com.photoslop.app.AppState
 import com.photoslop.app.R
 import com.photoslop.app.model.BrushPreset
+import com.photoslop.app.model.GuideType
 import com.photoslop.app.model.ProjectMeta
 import com.photoslop.app.model.ToolType
 import com.photoslop.app.paint.EditorState
+import com.photoslop.app.paint.GuideGeometry
 import com.photoslop.app.sound.StrokeSounds
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -95,6 +101,8 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
     var showExport by remember { mutableStateOf(false) }
     var showResize by remember { mutableStateOf(false) }
     var showStudio by remember { mutableStateOf(false) }
+    var showStabilizer by remember { mutableStateOf(false) }
+    var showShapes by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDeleteLayerConfirm by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
@@ -136,7 +144,8 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
             },
             menuExpanded = showMenu,
             onMenuExpandedChange = { showMenu = it },
-            onMenuLayers = { panel = EditorPanel.LAYERS },
+            onMenuStabilizer = { showStabilizer = true },
+            onMenuShapes = { showShapes = true },
             onMenuAddLayer = {
                 editor.addLayer()
                 panel = EditorPanel.LAYERS
@@ -254,6 +263,14 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
         )
     }
 
+    if (showStabilizer) {
+        StabilizerDialog(app = app, onDismiss = { showStabilizer = false })
+    }
+
+    if (showShapes) {
+        ShapesDialog(editor = editor, onDismiss = { showShapes = false })
+    }
+
     if (showDeleteLayerConfirm) {
         val active = editor.activeLayer
         val canDelete = active != null && !active.locked && editor.layers.size > 1
@@ -281,7 +298,8 @@ private fun EditorTopBar(
     onRename: () -> Unit,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
-    onMenuLayers: () -> Unit,
+    onMenuStabilizer: () -> Unit,
+    onMenuShapes: () -> Unit,
     onMenuAddLayer: () -> Unit,
     onMenuResize: () -> Unit,
     onMenuClear: () -> Unit,
@@ -375,11 +393,19 @@ private fun EditorTopBar(
                 onDismissRequest = { onMenuExpandedChange(false) }
             ) {
                 DropdownMenuItem(
-                    text = { Text(strings.layers) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_layers), contentDescription = null) },
+                    text = { Text(strings.stabilizer) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_stabilizer), contentDescription = null) },
                     onClick = {
                         onMenuExpandedChange(false)
-                        onMenuLayers()
+                        onMenuStabilizer()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.shapes) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_shapes), contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onMenuShapes()
                     }
                 )
                 DropdownMenuItem(
@@ -599,6 +625,8 @@ private data class FitRect(
         val y = ((position.y - top) / scale).coerceIn(0f, (imageHeight - 1).toFloat())
         return Offset(x, y)
     }
+
+    fun toScreen(position: Offset): Offset = Offset(left + position.x * scale, top + position.y * scale)
 }
 
 private fun computeFit(area: IntSize, width: Int, height: Int): FitRect {
@@ -703,6 +731,56 @@ private fun DrawingCanvas(
                         var moved = false
                         val startPosition = down.position
 
+                        val activeGuide = editor.guide
+                        val handleHit = if (activeGuide != null) {
+                            val hitRadius = 26.dp.toPx()
+                            guideHandles(activeGuide, viewState.value, 34.dp.toPx())
+                                .firstOrNull { hit ->
+                                    (hit.position - down.position).getDistance() <= hitRadius
+                                }
+                        } else {
+                            null
+                        }
+
+                        if (activeGuide != null && handleHit != null) {
+                            val guideView = viewState.value
+                            val guideCenter = guideView.toScreen(activeGuide.center)
+                            val pointerAngle = atan2(
+                                down.position.y - guideCenter.y,
+                                down.position.x - guideCenter.x
+                            )
+                            val angleOffset = activeGuide.angle - pointerAngle
+                            var previous = down.position
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                val position = change.position
+                                when (handleHit.handle) {
+                                    GuideHandle.MOVE -> editor.moveGuide(
+                                        (position.x - previous.x) / guideView.scale,
+                                        (position.y - previous.y) / guideView.scale
+                                    )
+                                    GuideHandle.ROTATE -> editor.rotateGuide(
+                                        atan2(
+                                            position.y - guideCenter.y,
+                                            position.x - guideCenter.x
+                                        ) + angleOffset
+                                    )
+                                    GuideHandle.SIZE -> editor.resizeGuide(
+                                        hypot(
+                                            position.x - guideCenter.x,
+                                            position.y - guideCenter.y
+                                        ) / guideView.scale
+                                    )
+                                }
+                                previous = position
+                                change.consume()
+                            }
+                            return@awaitEachGesture
+                        }
+
                         fun pressureOf(change: androidx.compose.ui.input.pointer.PointerInputChange): Float =
                             if (change.type == PointerType.Stylus) {
                                 change.pressure.coerceAtLeast(0.25f)
@@ -801,6 +879,46 @@ private fun DrawingCanvas(
                 .align(Alignment.BottomStart)
                 .padding(start = 10.dp, bottom = 10.dp)
         )
+
+        editor.guide?.let { guide ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 10.dp),
+                shape = RoundedCornerShape(50),
+                color = theme.surface.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, theme.accent.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_shapes),
+                        contentDescription = null,
+                        tint = theme.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        strings.shapeName(guide.type),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = theme.text
+                    )
+                    IconButton(
+                        onClick = { editor.setGuideType(null) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_close),
+                            contentDescription = strings.close,
+                            tint = theme.muted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         if (tipVisible) {
             Surface(
@@ -933,12 +1051,111 @@ private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: Th
         }
     }
 
+    drawGuide(editor.guide, view, theme)
+
     drawRect(
         color = theme.text.copy(alpha = 0.16f),
         topLeft = Offset(left, top),
         size = Size(width, height),
         style = Stroke(width = 1.dp.toPx())
     )
+}
+
+private enum class GuideHandle { MOVE, ROTATE, SIZE }
+
+private data class GuideHandleHit(val handle: GuideHandle, val position: Offset)
+
+private fun guideHandles(
+    guide: GuideGeometry,
+    view: FitRect,
+    offsetPx: Float
+): List<GuideHandleHit> {
+    val center = view.toScreen(guide.center)
+    val radius = guide.radius * view.scale
+    val knobs = mutableListOf(GuideHandleHit(GuideHandle.MOVE, center))
+    if (guide.type != GuideType.CIRCLE) {
+        knobs += GuideHandleHit(
+            GuideHandle.ROTATE,
+            center + guide.direction * (radius + offsetPx)
+        )
+    }
+    knobs += GuideHandleHit(
+        GuideHandle.SIZE,
+        center + guide.normal * (radius + offsetPx)
+    )
+    return knobs
+}
+
+private fun DrawScope.drawGuide(guide: GuideGeometry?, view: FitRect, theme: ThemeSpec) {
+    if (guide == null || guide.radius <= 0f) return
+    val center = view.toScreen(guide.center)
+    val radius = (guide.radius * view.scale).coerceAtLeast(1f)
+    val outline = theme.accent.copy(alpha = 0.8f)
+    val soft = theme.accent.copy(alpha = 0.10f)
+    val line = 1.4.dp.toPx()
+
+    when (guide.type) {
+        GuideType.RULER -> {
+            val bar = 34.dp.toPx()
+            withTransform({
+                rotate(degrees = guide.angle * 180f / PI.toFloat(), pivot = center)
+            }) {
+                drawRect(soft, Offset(center.x - radius, center.y - bar), Size(radius * 2f, bar))
+                drawRect(
+                    outline.copy(alpha = 0.5f),
+                    Offset(center.x - radius, center.y - bar),
+                    Size(radius * 2f, bar),
+                    style = Stroke(line)
+                )
+                var tick = center.x - radius
+                val step = 18.dp.toPx()
+                while (tick < center.x + radius) {
+                    drawLine(
+                        outline.copy(alpha = 0.55f),
+                        Offset(tick, center.y),
+                        Offset(tick, center.y - bar * 0.42f),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    tick += step
+                }
+                drawLine(
+                    theme.accent,
+                    Offset(center.x - radius, center.y),
+                    Offset(center.x + radius, center.y),
+                    strokeWidth = line * 1.5f
+                )
+            }
+        }
+        GuideType.CIRCLE -> {
+            drawCircle(soft, radius, center)
+            drawCircle(outline, radius, center, style = Stroke(line))
+        }
+        else -> {
+            val points = guide.vertices().map { view.toScreen(it) }
+            if (points.size >= 3) {
+                val path = Path().apply {
+                    moveTo(points[0].x, points[0].y)
+                    for (index in 1 until points.size) {
+                        lineTo(points[index].x, points[index].y)
+                    }
+                    close()
+                }
+                drawPath(path, soft)
+                drawPath(path, outline, style = Stroke(line))
+            }
+        }
+    }
+
+    guideHandles(guide, view, 34.dp.toPx()).forEach { knob ->
+        val color = when (knob.handle) {
+            GuideHandle.MOVE -> theme.accent
+            GuideHandle.ROTATE -> theme.text
+            GuideHandle.SIZE -> theme.accent2
+        }
+        drawCircle(theme.surface, 10.dp.toPx(), knob.position)
+        drawCircle(color, 10.dp.toPx(), knob.position, style = Stroke(2.dp.toPx()))
+        drawCircle(color, 4.dp.toPx(), knob.position)
+    }
 }
 
 private fun DrawScope.drawChecker(

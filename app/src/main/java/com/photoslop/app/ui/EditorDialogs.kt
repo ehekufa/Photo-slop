@@ -36,9 +36,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.photoslop.app.AppState
 import com.photoslop.app.data.BitmapTools
 import com.photoslop.app.model.BrushParams
 import com.photoslop.app.model.BrushPreset
+import com.photoslop.app.model.GuideType
 import com.photoslop.app.model.MAX_CANVAS_PIXELS
 import com.photoslop.app.model.MAX_CANVAS_SIDE
 import com.photoslop.app.model.ToolType
@@ -50,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -559,4 +562,94 @@ private fun renderBrushPreview(params: BrushParams, color: Color): Bitmap {
         stroke.dab(canvas, x, y, 0.95f)
     }
     return bitmap
+}
+
+
+/** Stroke stabilizer: live control over the smoothing that the paint engine applies. */
+@Composable
+fun StabilizerDialog(app: AppState, onDismiss: () -> Unit) {
+    val strings = LocalStrings.current
+    val theme = LocalAppTheme.current
+    val smoothing = app.settings.smoothing
+
+    AppDialog(
+        title = strings.stabilizer,
+        onDismiss = onDismiss,
+        footer = {
+            Button(onClick = onDismiss) { Text(strings.done) }
+        }
+    ) {
+        Text(
+            strings.stabilizerHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = theme.muted
+        )
+        Spacer(Modifier.height(14.dp))
+        SliderRow(
+            label = strings.smoothing,
+            value = smoothing.coerceIn(0f, 0.9f),
+            valueText = percentText(smoothing.coerceIn(0f, 0.9f)),
+            range = 0f..0.9f
+        ) { value ->
+            app.updateSettings(app.settings.copy(smoothing = value))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(0f, 0.35f, 0.6f, 0.85f).forEach { level ->
+                SelectChip(
+                    label = "${(level * 100f).roundToInt()}%",
+                    selected = abs(smoothing - level) < 0.04f,
+                    onClick = { app.updateSettings(app.settings.copy(smoothing = level)) }
+                )
+            }
+        }
+    }
+}
+
+/** Picks the shape guide that constrains strokes on the canvas. */
+@Composable
+fun ShapesDialog(editor: EditorState, onDismiss: () -> Unit) {
+    val strings = LocalStrings.current
+    val theme = LocalAppTheme.current
+
+    AppDialog(
+        title = strings.shapes,
+        onDismiss = onDismiss,
+        footer = {
+            Button(onClick = onDismiss) { Text(strings.done) }
+        }
+    ) {
+        Text(
+            strings.shapesHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = theme.muted
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SelectChip(
+                label = strings.shapeNone,
+                selected = editor.guideType == null,
+                onClick = { editor.setGuideType(null) }
+            )
+            GuideType.values().forEach { type ->
+                SelectChip(
+                    label = strings.shapeName(type),
+                    selected = editor.guideType == type,
+                    onClick = { editor.setGuideType(type) }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            strings.guideHint,
+            style = MaterialTheme.typography.labelSmall,
+            color = theme.muted
+        )
+    }
 }
