@@ -47,12 +47,12 @@ class AppState(context: Context) {
 
     val allThemes: List<ThemeSpec> get() = BuiltInThemes + customThemes
 
-    fun setLang(value: Lang) {
+    fun changeLang(value: Lang) {
         store.lang = value
         lang = value
     }
 
-    fun setTheme(value: ThemeSpec) {
+    fun applyTheme(value: ThemeSpec) {
         store.themeId = value.id
         theme = value
     }

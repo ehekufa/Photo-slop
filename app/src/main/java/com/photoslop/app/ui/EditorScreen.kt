@@ -177,7 +177,7 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
             title = strings.tabColor,
             initial = editor.color,
             onDismiss = { showColorPicker = false },
-            onPick = { editor.setColor(it) }
+            onPick = { editor.changeColor(it) }
         )
     }
 

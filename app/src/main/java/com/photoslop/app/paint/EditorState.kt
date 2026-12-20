@@ -178,7 +178,7 @@ class EditorState(
     fun setBrushGrain(value: Float) = mutateBrush { it.copy(grain = value.coerceIn(0f, 1f)) }
     fun setBrushGlow(value: Float) = mutateBrush { it.copy(glow = value.coerceIn(0f, 1f)) }
 
-    fun setColor(value: Color) {
+    fun changeColor(value: Color) {
         color = value
     }
 
@@ -188,7 +188,7 @@ class EditorState(
         while (recentColors.size > 10) recentColors.removeAt(recentColors.lastIndex)
     }
 
-    fun setStickerSize(value: Float) {
+    fun changeStickerSize(value: Float) {
         stickerSize = value.coerceIn(16f, 600f)
     }
 

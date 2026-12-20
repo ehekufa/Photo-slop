@@ -99,13 +99,13 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                         label = "Русский",
                         selected = app.lang == Lang.RU,
                         modifier = Modifier.weight(1f)
-                    ) { app.setLang(Lang.RU) }
+                    ) { app.changeLang(Lang.RU) }
                     LanguageButton(
                         code = "EN",
                         label = "English",
                         selected = app.lang == Lang.EN,
                         modifier = Modifier.weight(1f)
-                    ) { app.setLang(Lang.EN) }
+                    ) { app.changeLang(Lang.EN) }
                 }
             }
 
@@ -126,7 +126,7 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                                 selected = app.theme.id == spec.id,
                                 custom = app.customThemes.any { it.id == spec.id },
                                 modifier = Modifier.weight(1f),
-                                onClick = { app.setTheme(spec) },
+                                onClick = { app.applyTheme(spec) },
                                 onDelete = { deleteThemeTarget = spec }
                             )
                         }

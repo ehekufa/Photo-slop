@@ -214,7 +214,7 @@ private fun BrushPanel(
                 ColorSwatch(
                     color = color,
                     selected = color.toHexString() == editor.color.toHexString(),
-                    onClick = { editor.setColor(color) }
+                    onClick = { editor.changeColor(color) }
                 )
             }
         }
@@ -320,7 +320,7 @@ private fun ColorPanel(editor: EditorState, onPickColor: () -> Unit) {
                         color = color,
                         selected = color.toHexString() == editor.color.toHexString(),
                         size = 30.dp,
-                        onClick = { editor.setColor(color) }
+                        onClick = { editor.changeColor(color) }
                     )
                 }
             }
@@ -340,7 +340,7 @@ private fun ColorPanel(editor: EditorState, onPickColor: () -> Unit) {
                         color = color,
                         selected = color.toHexString() == editor.color.toHexString(),
                         size = 26.dp,
-                        onClick = { editor.setColor(color) }
+                        onClick = { editor.changeColor(color) }
                     )
                 }
             }
@@ -397,7 +397,7 @@ private fun StickerPanel(editor: EditorState, onUploadSticker: () -> Unit) {
         }
         Slider(
             value = editor.stickerSize.coerceIn(16f, 600f),
-            onValueChange = { editor.setStickerSize(it) },
+            onValueChange = { editor.changeStickerSize(it) },
             valueRange = 16f..600f,
             modifier = Modifier.fillMaxWidth()
         )
