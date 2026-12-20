@@ -1089,9 +1089,11 @@ private fun DrawScope.drawArtboard(editor: EditorState, view: FitRect, theme: Th
     editor.layers.forEachIndexed { index, layer ->
         if (!layer.visible || layer.opacity <= 0.001f) return@forEachIndexed
         if (layer.clipToBelow && index > 0) {
+            val maskLayer = editor.layers[index - 1]
+            if (!maskLayer.visible || maskLayer.opacity <= 0f) return@forEachIndexed
             drawClippedLayer(
                 content = layer.bitmap,
-                mask = editor.layers[index - 1].bitmap,
+                mask = maskLayer.bitmap,
                 alpha = layer.opacity,
                 blend = layer.blend,
                 view = view

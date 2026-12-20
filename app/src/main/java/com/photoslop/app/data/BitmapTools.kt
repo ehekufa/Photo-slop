@@ -37,6 +37,8 @@ object BitmapTools {
             val plain = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
             if (layer.clipToBelow && index > 0) {
+                val mask = layers[index - 1]
+                if (!mask.visible || mask.opacity <= 0f) return@forEachIndexed
                 val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
                     this.alpha = alpha
                     if (mode != null) xfermode = PorterDuffXfermode(mode)
@@ -46,7 +48,7 @@ object BitmapTools {
                 val maskPaint = Paint().apply {
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
                 }
-                canvas.drawBitmap(layers[index - 1].bitmap, null, dst, maskPaint)
+                canvas.drawBitmap(mask.bitmap, null, dst, maskPaint)
                 canvas.restoreToCount(save)
             } else {
                 plain.alpha = alpha
