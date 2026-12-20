@@ -635,13 +635,13 @@ fun ShapesDialog(editor: EditorState, onDismiss: () -> Unit) {
             SelectChip(
                 label = strings.shapeNone,
                 selected = editor.guideType == null,
-                onClick = { editor.setGuideType(null) }
+                onClick = { editor.applyGuide(null) }
             )
             GuideType.values().forEach { type ->
                 SelectChip(
                     label = strings.shapeName(type),
                     selected = editor.guideType == type,
-                    onClick = { editor.setGuideType(type) }
+                    onClick = { editor.applyGuide(type) }
                 )
             }
         }

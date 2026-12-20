@@ -906,7 +906,7 @@ private fun DrawingCanvas(
                         color = theme.text
                     )
                     IconButton(
-                        onClick = { editor.setGuideType(null) },
+                        onClick = { editor.applyGuide(null) },
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(

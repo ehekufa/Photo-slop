@@ -149,7 +149,7 @@ class EditorState(
     val guide: GuideGeometry?
         get() = guideType?.let { GuideGeometry(it, guideCenter, guideRadius, guideAngle) }
 
-    fun setGuideType(type: GuideType?) {
+    fun applyGuide(type: GuideType?) {
         if (type == null) {
             guideType = null
             return
