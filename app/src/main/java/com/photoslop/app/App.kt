@@ -1,5 +1,6 @@
 package com.photoslop.app
 
+import android.app.Activity
 import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -8,10 +9,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.photoslop.app.data.ProjectStore
 import com.photoslop.app.data.StickerStore
 import com.photoslop.app.data.Store
@@ -99,6 +103,16 @@ fun PhotoSlopApp() {
     val context = LocalContext.current
     val app = remember { AppState(context.applicationContext) }
     val strings = remember(app.lang) { stringsFor(app.lang) }
+    val view = LocalView.current
+
+    SideEffect {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !app.theme.dark
+            controller.isAppearanceLightNavigationBars = !app.theme.dark
+        }
+    }
 
     PhotoSlopTheme(app.theme) {
         CompositionLocalProvider(LocalStrings provides strings) {

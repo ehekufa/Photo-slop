@@ -4,6 +4,11 @@ on:
   push:
     branches: [main, "arena/**"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a GitHub Release with the APK"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -79,6 +84,21 @@ jobs:
           name: PhotoSlop-apk
           path: out/PhotoSlop-1.0-debug.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: success() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v1.0-$(date -u +%Y%m%d-%H%M)"
+          fi
+          gh release create "$TAG" out/PhotoSlop-1.0-debug.apk \
+            --repo "${{ github.repository }}" \
+            --title "Photo Slop $TAG" \
+            --notes "Installable debug APK for Android 8.0+ (minSdk 26). Built from ${{ github.sha }}."
 
       - name: Publish build log on failure
         if: failure()

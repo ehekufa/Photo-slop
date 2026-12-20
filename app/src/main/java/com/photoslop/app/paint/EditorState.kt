@@ -486,7 +486,6 @@ class EditorState(
                     layer.bitmap, 0f, 0f,
                     Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
                 )
-                layer.bitmap.recycle()
             }
             layer.bitmap = fresh
         }

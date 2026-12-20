@@ -221,7 +221,7 @@ class StickerStore(context: Context) {
             val maxSide = max(raw.width, raw.height)
             val scaled = if (maxSide > 1024) {
                 val k = 1024f / maxSide
-                Bitmap.createScaledBitmap(raw, (raw.width * k).toInt(), (raw.height * k).toInt(), true)
+                Bitmap.createScaledBitmap(raw, (raw.width * k).toInt().coerceAtLeast(1), (raw.height * k).toInt().coerceAtLeast(1), true)
             } else raw
             val file = File(dir, "sticker-${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }

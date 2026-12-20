@@ -110,6 +110,7 @@ interface Strings {
     val themeTitle: String
     val themeHint: String
     val createTheme: String
+    val editTheme: String
     val drawing: String
     val drawingHint: String
     val smoothing: String
@@ -290,6 +291,7 @@ object Ru : Strings {
     override val themeTitle = "Тема"
     override val themeHint = "Встроенные и твои темы"
     override val createTheme = "Создать тему"
+    override val editTheme = "Редактировать тему"
     override val drawing = "Рисование"
     override val drawingHint = "Мелочи, которые меняют ощущение"
     override val smoothing = "Сглаживание штриха"
@@ -458,6 +460,7 @@ object En : Strings {
     override val themeTitle = "Theme"
     override val themeHint = "Built-in and your own themes"
     override val createTheme = "Create theme"
+    override val editTheme = "Edit theme"
     override val drawing = "Drawing"
     override val drawingHint = "Small things that change the feel"
     override val smoothing = "Stroke smoothing"

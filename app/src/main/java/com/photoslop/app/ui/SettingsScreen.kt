@@ -135,6 +135,24 @@ fun SettingsScreen(app: AppState, onBack: () -> Unit) {
                         }
                     }
                 }
+                if (app.customThemes.any { it.id == app.theme.id }) {
+                    TextButton(
+                        onClick = {
+                            editingTheme = app.theme
+                            showThemeEditor = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_pencil),
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = theme.text
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.editTheme, color = theme.text)
+                    }
+                }
                 Button(
                     onClick = {
                         editingTheme = null
