@@ -13,3 +13,6 @@ out
 .kotlin
 
 dist
+
+# Python tooling
+__pycache__/

@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """
-Builds the four looping stroke textures used by the editor from CC0 recordings.
+Builds the four looping stroke textures used by the editor.
 
-Sources (downloaded by tools/fetch_sounds.sh into /tmp/sfx):
-  pen     - "Pen writing on paper (close up)" by khenshom,
-            Freesound 565206, CC0-1.0
-            mirror: LudicDynamics/WorldLines (worldlines/audio/sfx/pen-scratch.mp3)
-  pencil  - "writing - pencil - wide 01" by Anthousai,
-            Freesound 337085, CC0-1.0
-            mirror: ErwanR123/animart-studio (public/sfx/accents/pencil-1.wav)
+Sources:
+  pen     - author's own recording (sounds/source/pen.m4a)
+  pencil  - author's own recording (sounds/source/pencil.m4a)
   marker  - "marker-whiteboard-squeak02" by newagesoup,
             Freesound 335955, CC0-1.0
             mirror: jessenaiman/moppets (fs-335955.mp3)
@@ -17,7 +13,7 @@ Sources (downloaded by tools/fetch_sounds.sh into /tmp/sfx):
             mirror: nhxzjt/chess-in-the-margins (assets/sfx/erase.mp3)
 
 Each source is resampled to 22.05 kHz mono, the steadiest window is cut out,
-the loop point is cross-faded and the peak is normalised, so the result can be
+the loop point is cross-faded and the loudness normalised, so the result can be
 played by SoundPool with `loop = -1` without clicks.
 
 Run: python3 tools/fetch_sounds.sh && python3 tools/prepare_sounds.py
@@ -31,26 +27,69 @@ import soundfile as sf
 
 SR = 22050
 FADE = int(SR * 0.03)
-SRC_DIR = "/tmp/sfx"
-OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "res", "raw")
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOCAL_DIR = os.path.join(REPO_DIR, "sounds", "source")
+FETCH_DIR = "/tmp/sfx"
+OUT_DIR = os.path.join(REPO_DIR, "app", "src", "main", "res", "raw")
 
 TRACKS = [
     # name, source file, loop seconds, target RMS
-    ("sound_pen.wav", "pen-scratch.mp3", 1.00, 0.10),
-    ("sound_pencil.wav", "pencil-1.wav", 0.65, 0.085),
+    ("sound_pen.wav", "pen.m4a", 1.10, 0.10),
+    ("sound_pencil.wav", "pencil.m4a", 0.95, 0.09),
     ("sound_marker.wav", "marker.mp3", 1.10, 0.09),
     ("sound_eraser.wav", "erase.mp3", 1.20, 0.11),
 ]
 
 
+def locate(source):
+    for folder in (LOCAL_DIR, FETCH_DIR):
+        path = os.path.join(folder, source)
+        if os.path.exists(path):
+            return path
+    raise SystemExit(
+        f"missing {source}; put it in sounds/source or run tools/fetch_sounds.sh"
+    )
+
+
+def decode_with_av(path):
+    import av
+
+    with av.open(path) as container:
+        rate = container.streams.audio[0].codec_context.sample_rate
+        chunks = [
+            frame.to_ndarray().astype(np.float64)
+            for frame in container.decode(audio=0)
+        ]
+    if not chunks:
+        return np.zeros(1), rate
+    data = np.concatenate(chunks, axis=1)
+    return data.mean(axis=0), rate
+
+
+def decode_with_soundfile(path):
+    data, rate = sf.read(path, dtype="float64", always_2d=True)
+    return data.mean(axis=1), rate
+
+
+def resample(mono, rate):
+    if rate == SR:
+        return mono
+    count = int(round(len(mono) * SR / rate))
+    source = np.linspace(0.0, len(mono) - 1.0, count)
+    return np.interp(source, np.arange(len(mono)), mono)
+
+
 def load_mono(path):
-    data, rate = sf.read(path, dtype="float32", always_2d=True)
-    mono = data.mean(axis=1)
-    if rate != SR:
-        count = int(round(len(mono) * SR / rate))
-        source = np.linspace(0.0, len(mono) - 1.0, count)
-        mono = np.interp(source, np.arange(len(mono)), mono)
-    return mono.astype(np.float64)
+    lower = path.lower()
+    if lower.endswith((".wav", ".flac", ".ogg")):
+        mono, rate = decode_with_soundfile(path)
+    else:
+        # m4a / mp3: libsndfile is not enough, PyAV bundles FFmpeg.
+        try:
+            mono, rate = decode_with_soundfile(path)
+        except Exception:
+            mono, rate = decode_with_av(path)
+    return resample(mono.astype(np.float64), rate)
 
 
 def steadiest_window(signal, seconds):
@@ -124,9 +163,7 @@ def write_wav(name, signal):
 
 def main():
     for name, source, seconds, target_rms in TRACKS:
-        path = os.path.join(SRC_DIR, source)
-        if not os.path.exists(path):
-            raise SystemExit(f"missing {path}; run tools/fetch_sounds.sh first")
+        path = locate(source)
         signal = load_mono(path)
         loop = build(signal, seconds, target_rms)
         write_wav(name, loop)
