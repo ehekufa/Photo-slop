@@ -601,6 +601,15 @@ private fun LayersPanel(editor: EditorState, onRequestDeleteLayer: () -> Unit) {
         }
 
         if (active != null) {
+            if (active.locked) {
+                Text(
+                    strings.firstLayerHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     strings.layerOpacity,

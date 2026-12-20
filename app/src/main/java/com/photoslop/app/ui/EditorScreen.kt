@@ -128,6 +128,10 @@ fun EditorScreen(app: AppState, meta: ProjectMeta, onExit: () -> Unit) {
             menuExpanded = showMenu,
             onMenuExpandedChange = { showMenu = it },
             onMenuLayers = { panel = EditorPanel.LAYERS },
+            onMenuAddLayer = {
+                editor.addLayer()
+                panel = EditorPanel.LAYERS
+            },
             onMenuResize = { showResize = true },
             onMenuClear = { showClearConfirm = true },
             onMenuEffect = { showStudio = true },
@@ -269,6 +273,7 @@ private fun EditorTopBar(
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
     onMenuLayers: () -> Unit,
+    onMenuAddLayer: () -> Unit,
     onMenuResize: () -> Unit,
     onMenuClear: () -> Unit,
     onMenuEffect: () -> Unit,
@@ -366,6 +371,14 @@ private fun EditorTopBar(
                     onClick = {
                         onMenuExpandedChange(false)
                         onMenuLayers()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.addLayer) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_plus), contentDescription = null) },
+                    onClick = {
+                        onMenuExpandedChange(false)
+                        onMenuAddLayer()
                     }
                 )
                 DropdownMenuItem(
