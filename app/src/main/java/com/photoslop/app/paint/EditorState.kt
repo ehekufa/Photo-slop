@@ -240,7 +240,7 @@ class EditorState(
             return
         }
         val layer = activeLayer
-        if (layer == null) {
+        if (layer == null || layer.locked) {
             clearLassoPath()
             return
         }
