@@ -1,0 +1,698 @@
+package com.photoslop.app.paint
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.RectF
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.photoslop.app.data.BitmapTools
+import com.photoslop.app.data.ProjectStore
+import com.photoslop.app.data.StickerStore
+import com.photoslop.app.data.Store
+import com.photoslop.app.model.BrushParams
+import com.photoslop.app.model.BrushPreset
+import com.photoslop.app.model.Lang
+import com.photoslop.app.model.Layer
+import com.photoslop.app.model.LayerMeta
+import com.photoslop.app.model.MAX_CANVAS_PIXELS
+import com.photoslop.app.model.MAX_CANVAS_SIDE
+import com.photoslop.app.model.ProjectMeta
+import com.photoslop.app.model.ToolType
+import com.photoslop.app.model.defaultBrush
+import com.photoslop.app.model.newId
+import com.photoslop.app.model.stringsFor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+class EditorState(
+    private val context: Context,
+    private val store: Store,
+    private val projectStore: ProjectStore,
+    private val stickerStore: StickerStore,
+    private val scope: CoroutineScope,
+    meta: ProjectMeta
+) {
+    val id: String = meta.id
+    var name by mutableStateOf(meta.name)
+    var width by mutableIntStateOf(meta.width)
+        private set
+    var height by mutableIntStateOf(meta.height)
+        private set
+    private val createdAt: Long = meta.created
+
+    val layers = mutableStateListOf<Layer>()
+    var activeIndex by mutableIntStateOf(0)
+        private set
+    var revision by mutableIntStateOf(0)
+        private set
+
+    var tool by mutableStateOf(ToolType.PEN)
+        private set
+    var brush by mutableStateOf(defaultBrush(ToolType.PEN))
+        private set
+    var activePresetId by mutableStateOf<String?>(null)
+        private set
+    var color by mutableStateOf(Color(0xFFFFFFFF))
+    val recentColors = mutableStateListOf<Color>()
+
+    var stickerSize by mutableFloatStateOf(160f)
+    var selectedEmoji by mutableStateOf<String?>(null)
+        private set
+    var selectedStickerFile by mutableStateOf<File?>(null)
+        private set
+    var selectedStickerImage by mutableStateOf<Bitmap?>(null)
+        private set
+    var stickersVersion by mutableIntStateOf(0)
+        private set
+
+    var saving by mutableStateOf(false)
+        private set
+    var savedAt by mutableLongStateOf(0L)
+        private set
+    var toast by mutableStateOf<String?>(null)
+        private set
+
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    private val undoStack = ArrayDeque<PixelUndo>()
+    private val redoStack = ArrayDeque<PixelUndo>()
+    private val savedToolParams = mutableMapOf<ToolType, BrushParams>()
+
+    private var drawing = false
+    private var strokeBitmap: Bitmap? = null
+    private var strokeEngine: BrushStroke? = null
+    private var strokeTarget: Canvas? = null
+    private var pendingUndo: Bitmap? = null
+    private var pendingLayerId: String? = null
+    private var lastX = 0f
+    private var lastY = 0f
+    private var smoothX = 0f
+    private var smoothY = 0f
+    private var carry = 0f
+    private var strokeIsEraser = false
+    private var strokeOpacity = 1f
+
+    private var saveJob: Job? = null
+    private val saveMutex = Mutex()
+
+    init {
+        layers.addAll(projectStore.loadLayers(meta))
+        activeIndex = meta.activeIndex.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+    }
+
+    val activeLayer: Layer? get() = layers.getOrNull(activeIndex)
+    val lang: Lang get() = store.lang
+    val smoothing: Float get() = store.settings.smoothing
+    val checker: Boolean get() = store.settings.checker
+
+    val previewBitmap: Bitmap?
+        get() = if (drawing && !strokeIsEraser) strokeBitmap else null
+    val previewAlpha: Float get() = strokeOpacity
+
+    fun consumeToast() {
+        toast = null
+    }
+
+    private fun notify(text: String) {
+        toast = text
+    }
+
+    // ── Tools & brush ───────────────────────────────────────────
+
+    fun selectTool(type: ToolType) {
+        if (type == ToolType.FILL || type == ToolType.STICKER) {
+            tool = type
+            activePresetId = null
+            return
+        }
+        if (tool != type) savedToolParams[tool] = brush
+        tool = type
+        activePresetId = null
+        brush = (savedToolParams[type] ?: defaultBrush(type)).copy(tool = type)
+    }
+
+    fun selectPreset(preset: BrushPreset) {
+        if (tool != preset.base) savedToolParams[tool] = brush
+        tool = preset.base
+        brush = preset.params.copy(tool = preset.base)
+        activePresetId = preset.id
+    }
+
+    private fun mutateBrush(transform: (BrushParams) -> BrushParams) {
+        brush = transform(brush)
+        savedToolParams[tool] = brush
+        savedToolParams[brush.tool] = brush
+    }
+
+    fun setBrushSize(value: Float) = mutateBrush { it.copy(size = value.coerceIn(1f, 300f)) }
+    fun setBrushOpacity(value: Float) = mutateBrush { it.copy(opacity = value.coerceIn(0.02f, 1f)) }
+    fun setBrushHardness(value: Float) = mutateBrush { it.copy(hardness = value.coerceIn(0.02f, 1f)) }
+    fun setBrushSpacing(value: Float) = mutateBrush { it.copy(spacing = value.coerceIn(0.02f, 1f)) }
+    fun setBrushJitter(value: Float) = mutateBrush { it.copy(jitter = value.coerceIn(0f, 1f)) }
+    fun setBrushGrain(value: Float) = mutateBrush { it.copy(grain = value.coerceIn(0f, 1f)) }
+    fun setBrushGlow(value: Float) = mutateBrush { it.copy(glow = value.coerceIn(0f, 1f)) }
+
+    fun setColor(value: Color) {
+        color = value
+    }
+
+    fun addRecentColor(value: Color) {
+        recentColors.remove(value)
+        recentColors.add(0, value)
+        while (recentColors.size > 10) recentColors.removeAt(recentColors.lastIndex)
+    }
+
+    fun setStickerSize(value: Float) {
+        stickerSize = value.coerceIn(16f, 600f)
+    }
+
+    // ── Drawing ─────────────────────────────────────────────────
+
+    fun beginStroke(x: Float, y: Float, pressure: Float) {
+        if (drawing) return
+        val layer = activeLayer ?: return
+        when (tool) {
+            ToolType.FILL -> {
+                floodFill(layer, x.toInt(), y.toInt())
+                return
+            }
+            ToolType.STICKER -> {
+                stampSticker(layer, x, y)
+                return
+            }
+            else -> Unit
+        }
+        addRecentColor(color)
+        drawing = true
+        pendingLayerId = layer.id
+        pendingUndo = BitmapTools.copyOf(layer.bitmap)
+        strokeIsEraser = brush.tool == ToolType.ERASER
+        strokeOpacity = brush.opacity
+        strokeEngine = BrushStroke(brush, color.toArgb())
+        if (strokeIsEraser) {
+            strokeTarget = Canvas(layer.bitmap)
+        } else {
+            val buffer = ensureBuffer()
+            buffer.eraseColor(android.graphics.Color.TRANSPARENT)
+            strokeTarget = Canvas(buffer)
+        }
+        lastX = x
+        lastY = y
+        smoothX = x
+        smoothY = y
+        carry = 0f
+        strokeEngine?.dab(strokeTarget!!, x, y, pressure)
+        revision++
+    }
+
+    fun moveStroke(x: Float, y: Float, pressure: Float) {
+        if (!drawing) return
+        val factor = 1f - smoothing.coerceIn(0f, 0.9f) * 0.85f
+        smoothX += (x - smoothX) * factor
+        smoothY += (y - smoothY) * factor
+        strokeAlong(smoothX, smoothY, pressure)
+        revision++
+    }
+
+    fun endStroke() {
+        if (!drawing) return
+        drawing = false
+        val layer = layers.firstOrNull { it.id == pendingLayerId }
+        val snapshot = pendingUndo
+        if (layer != null && snapshot != null && !layer.bitmap.isRecycled) {
+            if (!strokeIsEraser) {
+                val buffer = strokeBitmap
+                if (buffer != null && !buffer.isRecycled) {
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        alpha = (strokeOpacity * 255f).roundToInt().coerceIn(0, 255)
+                    }
+                    Canvas(layer.bitmap).drawBitmap(buffer, 0f, 0f, paint)
+                    buffer.eraseColor(android.graphics.Color.TRANSPARENT)
+                }
+            }
+            pushUndo(PixelUndo(layer.id, snapshot))
+        } else {
+            snapshot?.recycle()
+        }
+        pendingUndo = null
+        pendingLayerId = null
+        strokeEngine = null
+        strokeTarget = null
+        revision++
+        scheduleSave()
+    }
+
+    private fun ensureBuffer(): Bitmap {
+        val current = strokeBitmap
+        if (current != null && !current.isRecycled && current.width == width && current.height == height) {
+            return current
+        }
+        current?.recycle()
+        val fresh = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        strokeBitmap = fresh
+        return fresh
+    }
+
+    private fun strokeAlong(targetX: Float, targetY: Float, pressure: Float) {
+        val engine = strokeEngine ?: return
+        val canvas = strokeTarget ?: return
+        val dx = targetX - lastX
+        val dy = targetY - lastY
+        val distance = hypot(dx, dy)
+        if (distance < 0.01f) return
+        val step = (brush.size * brush.spacing).coerceAtLeast(0.8f)
+        val ux = dx / distance
+        val uy = dy / distance
+        var travelled = 0f
+        var needed = step - carry
+        var placed = false
+        while (travelled + needed <= distance) {
+            travelled += needed
+            engine.dab(canvas, lastX + ux * travelled, lastY + uy * travelled, pressure)
+            placed = true
+            needed = step
+        }
+        carry = if (placed) distance - travelled else carry + distance
+        lastX = targetX
+        lastY = targetY
+    }
+
+    // ── History ─────────────────────────────────────────────────
+
+    private data class PixelUndo(val layerId: String, val bitmap: Bitmap)
+
+    private fun maxUndoSteps(): Int {
+        val bytes = width.toLong() * height.toLong() * 4L
+        return (48L * 1024L * 1024L / bytes.coerceAtLeast(1L)).toInt().coerceIn(2, 8)
+    }
+
+    private fun pushUndo(entry: PixelUndo) {
+        while (redoStack.isNotEmpty()) redoStack.removeLast().bitmap.recycle()
+        undoStack.addLast(entry)
+        while (undoStack.size > maxUndoSteps()) undoStack.removeFirst().bitmap.recycle()
+        updateHistoryFlags()
+    }
+
+    private fun trimRedo() {
+        while (redoStack.size > maxUndoSteps()) redoStack.removeFirst().bitmap.recycle()
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val entry = undoStack.removeLast()
+        val layer = layers.firstOrNull { it.id == entry.layerId }
+        if (layer == null) {
+            entry.bitmap.recycle()
+            updateHistoryFlags()
+            return
+        }
+        redoStack.addLast(PixelUndo(layer.id, BitmapTools.copyOf(layer.bitmap)))
+        restore(layer.bitmap, entry.bitmap)
+        entry.bitmap.recycle()
+        trimRedo()
+        updateHistoryFlags()
+        revision++
+        scheduleSave()
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val entry = redoStack.removeLast()
+        val layer = layers.firstOrNull { it.id == entry.layerId }
+        if (layer == null) {
+            entry.bitmap.recycle()
+            updateHistoryFlags()
+            return
+        }
+        undoStack.addLast(PixelUndo(layer.id, BitmapTools.copyOf(layer.bitmap)))
+        restore(layer.bitmap, entry.bitmap)
+        entry.bitmap.recycle()
+        while (undoStack.size > maxUndoSteps()) undoStack.removeFirst().bitmap.recycle()
+        updateHistoryFlags()
+        revision++
+        scheduleSave()
+    }
+
+    private fun restore(destination: Bitmap, source: Bitmap) {
+        val canvas = Canvas(destination)
+        canvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        canvas.drawBitmap(source, 0f, 0f, null)
+    }
+
+    private fun updateHistoryFlags() {
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
+
+    private fun clearHistory() {
+        while (undoStack.isNotEmpty()) undoStack.removeLast().bitmap.recycle()
+        while (redoStack.isNotEmpty()) redoStack.removeLast().bitmap.recycle()
+        updateHistoryFlags()
+    }
+
+    // ── Layers ──────────────────────────────────────────────────
+
+    fun selectLayer(index: Int) {
+        if (index in layers.indices) activeIndex = index
+    }
+
+    fun addLayer() {
+        val bmp = BitmapTools.blank(width, height, null)
+        val index = (activeIndex + 1).coerceIn(1, layers.size)
+        val layer = Layer(
+            id = newId("l"),
+            name = stringsFor(store.lang).layerN(layers.size),
+            bitmap = bmp,
+            visible = true,
+            opacity = 1f,
+            locked = false
+        )
+        layers.add(index, layer)
+        activeIndex = index
+        clearHistory()
+        revision++
+        scheduleSave()
+    }
+
+    fun duplicateLayer() {
+        val source = activeLayer ?: return
+        val copy = Layer(
+            id = newId("l"),
+            name = source.name + " " + stringsFor(store.lang).copySuffix,
+            bitmap = BitmapTools.copyOf(source.bitmap),
+            visible = source.visible,
+            opacity = source.opacity,
+            locked = false
+        )
+        val index = (activeIndex + 1).coerceIn(1, layers.size)
+        layers.add(index, copy)
+        activeIndex = index
+        clearHistory()
+        revision++
+        scheduleSave()
+    }
+
+    fun deleteActiveLayer(): Boolean {
+        val layer = activeLayer ?: return false
+        val s = stringsFor(store.lang)
+        if (layer.locked) {
+            notify(s.deleteBaseBlocked)
+            return false
+        }
+        if (layers.size <= 1) {
+            notify(s.deleteBaseBlocked)
+            return false
+        }
+        layers.removeAt(activeIndex)
+        activeIndex = (activeIndex - 1).coerceIn(0, layers.lastIndex)
+        clearHistory()
+        revision++
+        scheduleSave()
+        return true
+    }
+
+    fun toggleVisibility(index: Int) {
+        val layer = layers.getOrNull(index) ?: return
+        layer.visible = !layer.visible
+        revision++
+        scheduleSave()
+    }
+
+    fun setLayerOpacity(index: Int, value: Float) {
+        val layer = layers.getOrNull(index) ?: return
+        layer.opacity = value.coerceIn(0f, 1f)
+        revision++
+        scheduleSave()
+    }
+
+    fun clearActiveLayer() {
+        val layer = activeLayer ?: return
+        val snapshot = BitmapTools.copyOf(layer.bitmap)
+        layer.bitmap.eraseColor(android.graphics.Color.TRANSPARENT)
+        pushUndo(PixelUndo(layer.id, snapshot))
+        revision++
+        scheduleSave()
+    }
+
+    fun renameLayer(index: Int, newName: String) {
+        val layer = layers.getOrNull(index) ?: return
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        layer.name = trimmed
+        revision++
+        scheduleSave()
+    }
+
+    fun resizeCanvas(newWidth: Int, newHeight: Int): Boolean {
+        val s = stringsFor(store.lang)
+        val nw = newWidth.coerceIn(64, MAX_CANVAS_SIDE)
+        val nh = newHeight.coerceIn(64, MAX_CANVAS_SIDE)
+        if (nw.toLong() * nh.toLong() > MAX_CANVAS_PIXELS) {
+            notify(s.sizeRange)
+            return false
+        }
+        if (nw == width && nh == height) return true
+        clearHistory()
+        for (layer in layers) {
+            val fresh = Bitmap.createBitmap(nw, nh, Bitmap.Config.ARGB_8888)
+            if (!layer.bitmap.isRecycled) {
+                Canvas(fresh).drawBitmap(
+                    layer.bitmap, 0f, 0f,
+                    Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                )
+                layer.bitmap.recycle()
+            }
+            layer.bitmap = fresh
+        }
+        strokeBitmap?.recycle()
+        strokeBitmap = null
+        width = nw
+        height = nh
+        revision++
+        scheduleSave()
+        return true
+    }
+
+    fun floodFill(layer: Layer, px: Int, py: Int) {
+        if (px !in 0 until width || py !in 0 until height) return
+        addRecentColor(color)
+        val snapshot = BitmapTools.copyOf(layer.bitmap)
+        val w = width
+        val h = height
+        val pixels = IntArray(w * h)
+        layer.bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val target = pixels[py * w + px]
+        val fillColor = color.toArgb()
+        if (target == fillColor) {
+            snapshot.recycle()
+            return
+        }
+        val tolerance = 24
+
+        fun matches(c: Int): Boolean {
+            if (c == target) return true
+            val da = abs(((c ushr 24) and 0xFF) - ((target ushr 24) and 0xFF))
+            val dr = abs(((c shr 16) and 0xFF) - ((target shr 16) and 0xFF))
+            val dg = abs(((c shr 8) and 0xFF) - ((target shr 8) and 0xFF))
+            val db = abs((c and 0xFF) - (target and 0xFF))
+            return da + dr + dg + db <= tolerance
+        }
+
+        if (!matches(target)) {
+            snapshot.recycle()
+            return
+        }
+
+        val visited = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var sp = 0
+        val start = py * w + px
+        visited[start] = true
+        stack[sp++] = start
+        while (sp > 0) {
+            val index = stack[--sp]
+            pixels[index] = fillColor
+            val x = index % w
+            val y = index / w
+            if (x > 0 && !visited[index - 1] && matches(pixels[index - 1])) {
+                visited[index - 1] = true
+                stack[sp++] = index - 1
+            }
+            if (x < w - 1 && !visited[index + 1] && matches(pixels[index + 1])) {
+                visited[index + 1] = true
+                stack[sp++] = index + 1
+            }
+            if (y > 0 && !visited[index - w] && matches(pixels[index - w])) {
+                visited[index - w] = true
+                stack[sp++] = index - w
+            }
+            if (y < h - 1 && !visited[index + w] && matches(pixels[index + w])) {
+                visited[index + w] = true
+                stack[sp++] = index + w
+            }
+        }
+        layer.bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        pushUndo(PixelUndo(layer.id, snapshot))
+        revision++
+        scheduleSave()
+    }
+
+    // ── Stickers ────────────────────────────────────────────────
+
+    fun selectEmoji(emoji: String) {
+        selectedEmoji = emoji
+        selectedStickerFile = null
+        selectedStickerImage?.recycle()
+        selectedStickerImage = null
+        tool = ToolType.STICKER
+        activePresetId = null
+    }
+
+    fun selectStickerFile(file: File) {
+        val bitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() ?: return
+        selectedStickerImage?.recycle()
+        selectedStickerImage = bitmap
+        selectedStickerFile = file
+        selectedEmoji = null
+        tool = ToolType.STICKER
+        activePresetId = null
+    }
+
+    fun clearStickerSelection() {
+        selectedEmoji = null
+        selectedStickerFile = null
+        selectedStickerImage?.recycle()
+        selectedStickerImage = null
+    }
+
+    fun customStickers(): List<File> = stickerStore.list()
+
+    fun importSticker(uri: Uri) {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                stickerStore.import(uri, context.contentResolver)
+            }
+            if (file != null) {
+                stickersVersion++
+                selectStickerFile(file)
+                notify(stringsFor(store.lang).stickerAdded)
+            } else {
+                notify(stringsFor(store.lang).imagePickFailed)
+            }
+        }
+    }
+
+    fun deleteCustomSticker(file: File) {
+        stickerStore.delete(file)
+        if (selectedStickerFile == file) clearStickerSelection()
+        stickersVersion++
+    }
+
+    private fun stampSticker(layer: Layer, x: Float, y: Float) {
+        val image = selectedStickerImage
+        val emoji = selectedEmoji
+        if (image == null && emoji == null) {
+            notify(stringsFor(store.lang).noSticker)
+            return
+        }
+        val snapshot = BitmapTools.copyOf(layer.bitmap)
+        val canvas = Canvas(layer.bitmap)
+        val size = stickerSize.coerceAtLeast(8f)
+        if (image != null && !image.isRecycled) {
+            val ratio = image.width.toFloat() / image.height.coerceAtLeast(1)
+            val drawHeight = size
+            val drawWidth = size * ratio
+            canvas.drawBitmap(
+                image, null,
+                RectF(x - drawWidth / 2f, y - drawHeight / 2f, x + drawWidth / 2f, y + drawHeight / 2f),
+                Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            )
+        } else if (emoji != null) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size
+                textAlign = Paint.Align.CENTER
+                color = android.graphics.Color.WHITE
+            }
+            canvas.drawText(emoji, x, y + size * 0.35f, paint)
+        }
+        pushUndo(PixelUndo(layer.id, snapshot))
+        revision++
+        scheduleSave()
+    }
+
+    // ── Persistence ─────────────────────────────────────────────
+
+    fun scheduleSave() {
+        if (!store.settings.autosave) return
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(700)
+            runSave(null)
+        }
+    }
+
+    fun flush(onDone: (() -> Unit)? = null) {
+        saveJob?.cancel()
+        scope.launch { runSave(onDone) }
+    }
+
+    private suspend fun runSave(onDone: (() -> Unit)?) {
+        saving = true
+        try {
+            withContext(Dispatchers.IO + NonCancellable) {
+                saveMutex.withLock { persistBlocking() }
+            }
+            savedAt = System.currentTimeMillis()
+        } catch (_: Throwable) {
+            // Keep the editor usable even if a write fails (e.g. no space).
+        } finally {
+            saving = false
+            onDone?.invoke()
+        }
+    }
+
+    private fun persistBlocking() {
+        val meta = ProjectMeta(
+            id = id,
+            name = name.ifBlank { stringsFor(store.lang).untitled },
+            width = width,
+            height = height,
+            created = createdAt,
+            updated = System.currentTimeMillis(),
+            layers = layers.map { LayerMeta(it.id, it.name, "", it.visible, it.opacity, it.locked) },
+            activeIndex = activeIndex
+        )
+        val thumb = BitmapTools.thumbnail(layers, width, height)
+        try {
+            projectStore.save(meta, layers, thumb)
+        } finally {
+            thumb.recycle()
+        }
+    }
+}
